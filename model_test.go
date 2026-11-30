@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/alecthomas/assert/v2"
+	"github.com/alecthomas/kong"
 )
 
 func TestModelApplicationCommands(t *testing.T) {
@@ -89,4 +90,103 @@ Flags:
   -h, --help          Show context-sensitive help.
       --one=STRING
 `, w.String())
+}
+
+func TestSummaryPassthroughCommand(t *testing.T) {
+	t.Run("InheritedOptionalFlag", func(t *testing.T) {
+		var cli struct {
+			Flag    string
+			Command struct {
+				Args []string `arg:"" optional:""`
+			} `cmd:"" passthrough:""`
+		}
+		k, err := kong.New(&cli)
+		assert.NoError(t, err)
+		cmd := k.Model.Node.Children[0]
+		assert.Equal(t, "[flags] command [<args> ...]", cmd.Summary())
+	})
+
+	t.Run("InheritedRequiredAndOptionalFlags", func(t *testing.T) {
+		var cli struct {
+			Req     string `required:""`
+			Flag    string
+			Command struct {
+				Args []string `arg:"" optional:""`
+			} `cmd:"" passthrough:""`
+		}
+		k, err := kong.New(&cli)
+		assert.NoError(t, err)
+		cmd := k.Model.Node.Children[0]
+		assert.Equal(t, "--req=STRING [flags] command [<args> ...]", cmd.Summary())
+	})
+
+	t.Run("NoFlags", func(t *testing.T) {
+		var cli struct {
+			Command struct {
+				Args []string `arg:"" optional:""`
+			} `cmd:"" passthrough:""`
+		}
+		k, err := kong.New(&cli)
+		assert.NoError(t, err)
+		cmd := k.Model.Node.Children[0]
+		assert.Equal(t, "command [<args> ...]", cmd.Summary())
+	})
+
+	t.Run("NestedWithGrandparentFlag", func(t *testing.T) {
+		var cli struct {
+			Global string
+			Parent struct {
+				Command struct {
+					Args []string `arg:"" optional:""`
+				} `cmd:"" passthrough:""`
+			} `cmd:""`
+		}
+		k, err := kong.New(&cli)
+		assert.NoError(t, err)
+		cmd := k.Model.Node.Children[0].Children[0]
+		assert.Equal(t, "parent [flags] command [<args> ...]", cmd.Summary())
+	})
+
+	t.Run("NestedWithRequiredAndAlias", func(t *testing.T) {
+		var cli struct {
+			Global string
+			Parent struct {
+				Req     string `required:""`
+				Command struct {
+					Args []string `arg:"" optional:""`
+				} `cmd:"" aliases:"c" passthrough:""`
+			} `cmd:""`
+		}
+		k, err := kong.New(&cli)
+		assert.NoError(t, err)
+		cmd := k.Model.Node.Children[0].Children[0]
+		assert.Equal(t, "parent --req=STRING [flags] command (c) [<args> ...]", cmd.Summary())
+	})
+}
+
+func TestSummaryPassthroughArg(t *testing.T) {
+	t.Run("RootArg", func(t *testing.T) {
+		var cli struct {
+			Flag string
+			Args []string `arg:"" optional:"" passthrough:""`
+		}
+		k, err := kong.New(&cli)
+		assert.NoError(t, err)
+		assert.Equal(t, " [flags] [<args> ...]", k.Model.Node.Summary())
+	})
+
+	t.Run("CommandWithPrecedingArg", func(t *testing.T) {
+		var cli struct {
+			Flag string
+			Run  struct {
+				Local  string
+				Target string   `arg:""`
+				Args   []string `arg:"" optional:"" passthrough:"partial"`
+			} `cmd:""`
+		}
+		k, err := kong.New(&cli)
+		assert.NoError(t, err)
+		cmd := k.Model.Node.Children[0]
+		assert.Equal(t, "run [flags] <target> [<args> ...]", cmd.Summary())
+	})
 }

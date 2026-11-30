@@ -985,3 +985,32 @@ Flags:
 	t.Log(w.String())
 	assert.Equal(t, expected, w.String())
 }
+
+func TestHelpPassthroughArgsFlagsPosition(t *testing.T) {
+	t.Run("Arg", func(t *testing.T) {
+		var cli struct {
+			Flag string
+			Args []string `arg:"" optional:"" passthrough:""`
+		}
+		w := &strings.Builder{}
+		p := mustNew(t, &cli, kong.Writers(w, w), kong.Exit(func(int) {}))
+		_, err := p.Parse([]string{"--help"})
+		assert.NoError(t, err)
+		assert.Contains(t, w.String(), "Usage: test [flags] [<args> ...]")
+	})
+
+	t.Run("Command", func(t *testing.T) {
+		var cli struct {
+			Flag    string
+			Command struct {
+				Args []string `arg:"" optional:""`
+			} `cmd:"" passthrough:""`
+		}
+		w := &strings.Builder{}
+		exited := false
+		p := mustNew(t, &cli, kong.Writers(w, w), kong.Exit(func(int) { exited = true }))
+		_, _ = p.Parse([]string{"--help"})
+		assert.True(t, exited)
+		assert.Contains(t, w.String(), "  [flags] command [<args> ...]")
+	})
+}

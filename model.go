@@ -158,8 +158,21 @@ func (n *Node) Depth() int {
 // Summary help string for the node (not including application name).
 func (n *Node) Summary() string {
 	summary := n.Path()
+	if n.Passthrough && n.Parent != nil {
+		summary = n.Parent.Path()
+	}
 	if flags := n.FlagSummary(true); flags != "" {
 		summary += " " + flags
+	}
+	hasFlags := n.hasOptionalFlags()
+	hasPassthroughArg := n.hasPassthroughArg()
+	if hasFlags && (n.Passthrough || hasPassthroughArg) {
+		summary += " [flags]"
+	}
+	if n.Passthrough && n.Parent != nil {
+		if self := n.selfPath(); self != "" {
+			summary += " " + self
+		}
 	}
 	args := []string{}
 	optional := 0
@@ -176,20 +189,36 @@ func (n *Node) Summary() string {
 	} else if len(n.Children) > 0 {
 		summary += " <command>"
 	}
-	allFlags := n.Flags
-	if n.Parent != nil {
-		allFlags = append(allFlags, n.Parent.Flags...)
+	if hasFlags && !n.Passthrough && !hasPassthroughArg {
+		summary += " [flags]"
 	}
-	for _, flag := range allFlags {
-		if _, ok := flag.Target.Interface().(helpFlag); ok {
-			continue
-		}
-		if !flag.Required {
-			summary += " [flags]"
-			break
-		}
+	if n.Passthrough && n.Parent != nil {
+		summary = strings.TrimSpace(summary)
 	}
 	return summary
+}
+
+func (n *Node) hasOptionalFlags() bool {
+	for _, group := range n.AllFlags(true) {
+		for _, flag := range group {
+			if _, ok := flag.Target.Interface().(helpFlag); ok {
+				continue
+			}
+			if !flag.Required {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (n *Node) hasPassthroughArg() bool {
+	for _, arg := range n.Positional {
+		if arg.Passthrough {
+			return true
+		}
+	}
+	return false
 }
 
 // FlagSummary for the node.
@@ -225,21 +254,33 @@ func (n *Node) Vars() Vars {
 }
 
 // Path through ancestors to this Node.
-func (n *Node) Path() (out string) {
+func (n *Node) Path() string {
+	var parent string
 	if n.Parent != nil {
-		out += " " + n.Parent.Path()
+		parent = n.Parent.Path()
 	}
+	self := n.selfPath()
+	if parent == "" {
+		return self
+	}
+	if self == "" {
+		return parent
+	}
+	return parent + " " + self
+}
+
+func (n *Node) selfPath() string {
 	switch n.Type {
 	case CommandNode:
-		out += " " + n.Name
 		if len(n.Aliases) > 0 {
-			out += fmt.Sprintf(" (%s)", strings.Join(n.Aliases, ","))
+			return fmt.Sprintf("%s (%s)", n.Name, strings.Join(n.Aliases, ","))
 		}
+		return n.Name
 	case ArgumentNode:
-		out += " " + "<" + n.Name + ">"
+		return "<" + n.Name + ">"
 	default:
+		return ""
 	}
-	return strings.TrimSpace(out)
 }
 
 // ClosestGroup finds the first non-nil group in this node and its ancestors.
