@@ -2,6 +2,7 @@ package kong_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -3069,6 +3070,106 @@ func TestAfterRun(t *testing.T) {
 	err = kctx.Run()
 	assert.NoError(t, err)
 	assert.Equal(t, afterRunCLI{runCalled: true, afterRunCalled: true}, cli)
+}
+
+type runContextCommand struct {
+	run func(context.Context) error
+}
+
+func (c *runContextCommand) Run(ctx context.Context) error {
+	return c.run(ctx)
+}
+
+type runContextCLI struct {
+	Child    runContextCommand `cmd:""`
+	run      func(context.Context)
+	afterRun func()
+}
+
+func (c *runContextCLI) Run(ctx context.Context) error {
+	c.run(ctx)
+	return nil
+}
+
+func (c *runContextCLI) AfterRun() error {
+	c.afterRun()
+	return nil
+}
+
+func assertRunContextCanceled(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	default:
+		t.Fatal("run context was not canceled")
+	}
+}
+
+func TestRunContextLifetime(t *testing.T) {
+	var done, parentDone <-chan struct{}
+	var runError error
+	cli := runContextCLI{
+		Child: runContextCommand{run: func(ctx context.Context) error {
+			done = ctx.Done()
+			assert.NoError(t, ctx.Err())
+			return runError
+		}},
+		run: func(ctx context.Context) { parentDone = ctx.Done() },
+		afterRun: func() {
+			select {
+			case <-done:
+				t.Fatal("run context was canceled before AfterRun")
+			default:
+			}
+		},
+	}
+	ctx, err := mustNew(t, &cli).Parse([]string{"child"})
+	assert.NoError(t, err)
+	assert.NoError(t, ctx.Run())
+	assert.True(t, done == parentDone)
+	assertRunContextCanceled(t, done)
+
+	previous := done
+	runError = errors.New("command failed")
+	assert.IsError(t, ctx.Run(), runError)
+	assert.True(t, previous != done)
+	assertRunContextCanceled(t, done)
+}
+
+func TestRunNodeContextLifetime(t *testing.T) {
+	var done <-chan struct{}
+	var cli struct {
+		Child runContextCommand `cmd:""`
+	}
+	cli.Child.run = func(ctx context.Context) error {
+		done = ctx.Done()
+		return ctx.Err()
+	}
+	ctx, err := mustNew(t, &cli).Parse([]string{"child"})
+	assert.NoError(t, err)
+	assert.NoError(t, ctx.RunNode(ctx.Selected()))
+	assertRunContextCanceled(t, done)
+}
+
+func TestRunContextUsesExplicitBinding(t *testing.T) {
+	applicationContext, cancelApplication := context.WithCancel(context.Background())
+	defer cancelApplication()
+	expected := applicationContext
+	cli := runContextCommand{run: func(ctx context.Context) error {
+		assert.True(t, ctx == expected)
+		return ctx.Err()
+	}}
+	ctx, err := mustNew(t, &cli, kong.BindFor[context.Context](applicationContext)).Parse(nil)
+	assert.NoError(t, err)
+	assert.NoError(t, ctx.Run())
+	assert.NoError(t, applicationContext.Err())
+
+	commandContext, cancelCommand := context.WithCancel(context.Background())
+	defer cancelCommand()
+	expected = commandContext
+	ctx.BindTo(commandContext, (*context.Context)(nil))
+	assert.NoError(t, ctx.Run())
+	assert.NoError(t, commandContext.Err())
 }
 
 type ProvidedString string
