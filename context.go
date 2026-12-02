@@ -1,6 +1,7 @@
 package kong
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -961,13 +962,23 @@ func (c *Context) Call(fn any, binds ...any) (out []any, err error) {
 //
 // Any passed values will be bindable to arguments of the target Run() method. Additionally,
 // all parent nodes in the command structure will be bound.
-func (c *Context) RunNode(node *Node, binds ...any) (err error) {
+// Run methods can request a context.Context that is canceled when RunNode returns.
+// An explicit binding for context.Context takes precedence.
+func (c *Context) RunNode(node *Node, binds ...any) error {
+	runContext, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	return c.runNode(runContext, node, binds...)
+}
+
+func (c *Context) runNode(runContext context.Context, node *Node, binds ...any) (err error) {
 	type targetMethod struct {
 		node   *Node
 		method reflect.Value
 		binds  bindings
 	}
-	methodBinds := c.Kong.bindings.clone().add(binds...).add(c).merge(c.bindings)
+	methodBinds := bindings{}
+	methodBinds.addTo(runContext, (*context.Context)(nil))
+	methodBinds.merge(c.Kong.bindings).add(binds...).add(c).merge(c.bindings)
 	methods := []targetMethod{}
 	for i := 0; node != nil; i, node = i+1, node.Parent {
 		method := getMethod(node.Target, "Run")
@@ -1007,6 +1018,8 @@ func (c *Context) RunNode(node *Node, binds ...any) (err error) {
 //
 // Any passed values will be bindable to arguments of the target Run() method. Additionally,
 // all parent nodes in the command structure will be bound.
+// Run methods can request a context.Context that is canceled when Run returns.
+// An explicit binding for context.Context takes precedence.
 func (c *Context) Run(binds ...any) (err error) {
 	node := c.Selected()
 	if node == nil {
@@ -1025,7 +1038,9 @@ func (c *Context) Run(binds ...any) (err error) {
 			return fmt.Errorf("no command selected")
 		}
 	}
-	runErr := c.RunNode(node, binds...)
+	runContext, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runErr := c.runNode(runContext, node, binds...)
 	err = c.Kong.applyHook(c, "AfterRun")
 	return errors.Join(runErr, err)
 }
