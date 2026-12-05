@@ -547,11 +547,13 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 				// Short flag.
 				case strings.HasPrefix(v, "-"):
 					c.scan.Pop()
+					v = v[1:]
+					_, size := utf8.DecodeRuneInString(v)
 					// Note: tokens must be pushed in reverse order.
-					if tail := v[2:]; tail != "" {
+					if tail := v[size:]; tail != "" {
 						c.scan.PushTyped(tail, ShortFlagTailToken)
 					}
-					c.scan.PushTyped(v[1:2], ShortFlagToken)
+					c.scan.PushTyped(v[:size], ShortFlagToken)
 				}
 			default:
 				c.scan.Pop()
@@ -560,11 +562,13 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 
 		case ShortFlagTailToken:
 			c.scan.Pop()
+			value := token.String()
+			_, size := utf8.DecodeRuneInString(value)
 			// Note: tokens must be pushed in reverse order.
-			if tail := token.String()[1:]; tail != "" {
+			if tail := value[size:]; tail != "" {
 				c.scan.PushTyped(tail, ShortFlagTailToken)
 			}
-			c.scan.PushTyped(token.String()[0:1], ShortFlagToken)
+			c.scan.PushTyped(value[:size], ShortFlagToken)
 
 		case FlagToken:
 			if err := c.parseFlag(flags, token.String()); err != nil {
