@@ -776,6 +776,29 @@ func TestShort(t *testing.T) {
 	assert.Equal(t, "hello", cli.String)
 }
 
+func TestUnicodeShortFlags(t *testing.T) {
+	type CLI struct {
+		Verbose bool   `short:"v"`
+		Quiet   bool   `aliases:"静"`
+		Output  string `short:"出"`
+	}
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"Separate", []string{"-出", "café", "-静", "-v"}},
+		{"Cluster", []string{"-v静出café"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var cli CLI
+			_, err := mustNew(t, &cli).Parse(test.args)
+			assert.NoError(t, err)
+			assert.Equal(t, CLI{Verbose: true, Quiet: true, Output: "café"}, cli)
+		})
+	}
+}
+
 func TestAlias(t *testing.T) {
 	var cli struct {
 		String string `aliases:"str"`
