@@ -360,6 +360,38 @@ func TestCounter(t *testing.T) {
 	assert.Equal(t, 5., cli.Float)
 }
 
+func TestCounterRejectsOutOfRangeValue(t *testing.T) {
+	// An explicit --long=N on a narrow counter field must respect the field's
+	// width, like a plain numeric flag, rather than silently wrapping it.
+	t.Run("Int", func(t *testing.T) {
+		var cli struct {
+			Count int8 `type:"counter"`
+		}
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{"--count=200"})
+		assert.Error(t, err)
+		assert.Equal(t, int8(0), cli.Count)
+	})
+	t.Run("Uint", func(t *testing.T) {
+		var cli struct {
+			Count uint8 `type:"counter"`
+		}
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{"--count=300"})
+		assert.Error(t, err)
+		assert.Equal(t, uint8(0), cli.Count)
+	})
+	t.Run("InRange", func(t *testing.T) {
+		var cli struct {
+			Count int8 `type:"counter"`
+		}
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{"--count=100"})
+		assert.NoError(t, err)
+		assert.Equal(t, int8(100), cli.Count)
+	})
+}
+
 func TestNumbers(t *testing.T) {
 	type CLI struct {
 		F32 float32
