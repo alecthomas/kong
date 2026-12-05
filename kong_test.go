@@ -2748,6 +2748,45 @@ func TestDuplicateName(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestAmbiguousCommandAlias(t *testing.T) {
+	var cli struct {
+		Read  struct{} `cmd:"" aliases:"open"`
+		Write struct{} `cmd:"" aliases:"open"`
+	}
+	_, err := kong.New(&cli)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), `duplicate command alias "open"`)
+}
+
+func TestCommandAliasesCanBeReusedInSeparateScopes(t *testing.T) {
+	type scope struct {
+		Read struct{} `cmd:"" aliases:"open"`
+	}
+	var cli struct {
+		Local  scope `cmd:""`
+		Remote scope `cmd:""`
+	}
+	p := mustNew(t, &cli)
+	ctx, err := p.Parse([]string{"local", "open"})
+	assert.NoError(t, err)
+	assert.Equal(t, "local read", ctx.Command())
+	ctx, err = p.Parse([]string{"remote", "open"})
+	assert.NoError(t, err)
+	assert.Equal(t, "remote read", ctx.Command())
+}
+
+func TestCommandNameTakesPriorityOverSiblingAliases(t *testing.T) {
+	var cli struct {
+		Read  struct{} `cmd:"" aliases:"open"`
+		Write struct{} `cmd:"" aliases:"open"`
+		Open  struct{} `cmd:""`
+	}
+	p := mustNew(t, &cli)
+	ctx, err := p.Parse([]string{"open"})
+	assert.NoError(t, err)
+	assert.Equal(t, "open", ctx.Command())
+}
+
 func TestDuplicateChildName(t *testing.T) {
 	var cli struct {
 		A struct {
