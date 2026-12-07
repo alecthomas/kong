@@ -269,6 +269,7 @@ type Value struct {
 	Target          reflect.Value
 	Required        bool
 	Set             bool            // Set to true when this value is set through some mechanism.
+	setByDefault    bool            // Set to true when the value only comes from its "default" tag.
 	Format          string          // Formatting directive, if applicable.
 	Position        int             // Position (for positional arguments).
 	Passthrough     bool            // Deprecated: Use PassthroughMode instead. Set to true to stop flag parsing when encountered.
@@ -370,6 +371,7 @@ func (v *Value) Parse(scan *Scanner, target reflect.Value) (err error) {
 		return fmt.Errorf("%s: %w", v.ShortSummary(), err)
 	}
 	v.Set = true
+	v.setByDefault = false
 	return nil
 }
 
@@ -377,6 +379,7 @@ func (v *Value) Parse(scan *Scanner, target reflect.Value) (err error) {
 func (v *Value) Apply(value reflect.Value) {
 	v.Target.Set(value)
 	v.Set = true
+	v.setByDefault = false
 }
 
 // ApplyDefault value to field if it is not already set.
@@ -393,6 +396,7 @@ func (v *Value) ApplyDefault() error {
 //
 // Does not include resolvers.
 func (v *Value) Reset() error {
+	v.setByDefault = false
 	v.Target.Set(reflect.Zero(v.Target.Type()))
 	if len(v.Tag.Envs) != 0 {
 		for _, env := range v.Tag.Envs {
@@ -408,7 +412,10 @@ func (v *Value) Reset() error {
 		}
 	}
 	if v.HasDefault {
-		return v.Parse(ScanFromTokens(Token{Type: FlagValueToken, Value: v.Default}), v.Target)
+		if err := v.Parse(ScanFromTokens(Token{Type: FlagValueToken, Value: v.Default}), v.Target); err != nil {
+			return err
+		}
+		v.setByDefault = true
 	}
 	return nil
 }

@@ -1324,6 +1324,44 @@ func TestXor(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestXorWithDefault(t *testing.T) {
+	type cliType struct {
+		One string `xor:"a" default:"None" enum:"A,B,C,None"`
+		Two bool   `xor:"a"`
+		Num int    `xor:"b" default:"5"`
+		Str string `xor:"b"`
+	}
+
+	// A default doesn't count as using the flag.
+	var cli cliType
+	p := mustNew(t, &cli)
+	_, err := p.Parse([]string{"--two", "--str=x"})
+	assert.NoError(t, err)
+	assert.Equal(t, cliType{One: "None", Two: true, Num: 5, Str: "x"}, cli)
+
+	// A flag given on the command line still does, even with a default.
+	cli = cliType{}
+	p = mustNew(t, &cli)
+	_, err = p.Parse([]string{"--two", "--one=A"})
+	assert.EqualError(t, err, "--one and --two can't be used together")
+
+	cli = cliType{}
+	p = mustNew(t, &cli)
+	_, err = p.Parse([]string{"--str=x", "--num=5"})
+	assert.EqualError(t, err, "--num and --str can't be used together")
+}
+
+func TestXorWithDefaultAndEnvar(t *testing.T) {
+	var cli struct {
+		One string `xor:"a" default:"None" env:"KONG_TEST_XOR_ONE"`
+		Two bool   `xor:"a"`
+	}
+	t.Setenv("KONG_TEST_XOR_ONE", "A")
+	p := mustNew(t, &cli)
+	_, err := p.Parse([]string{"--two"})
+	assert.EqualError(t, err, "--one and --two can't be used together")
+}
+
 func TestAnd(t *testing.T) {
 	var cli struct {
 		Hello bool   `and:"another"`

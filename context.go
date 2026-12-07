@@ -1267,7 +1267,8 @@ func checkXorDuplicates(paths []*Path) error {
 	for _, path := range paths {
 		seen := map[string]*Flag{}
 		for _, flag := range path.Flags {
-			if !flag.Set {
+			// A value that only comes from its "default" tag wasn't used.
+			if !flag.Set || flag.setByDefault {
 				continue
 			}
 			for _, xor := range flag.Xor {
