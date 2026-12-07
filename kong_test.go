@@ -1793,6 +1793,23 @@ func TestEnumArg(t *testing.T) {
 	assert.Equal(t, "b", cli.Nested.Two)
 }
 
+func TestEnumBranchingArg(t *testing.T) {
+	var cli struct {
+		Environment struct {
+			Environment string `arg:"" enum:"staging,production"`
+			From        struct {
+				Ref string `arg:""`
+			} `cmd:""`
+		} `arg:""`
+	}
+	p := mustNew(t, &cli)
+	_, err := p.Parse([]string{"staging", "from", "main"})
+	assert.NoError(t, err)
+	assert.Equal(t, "staging", cli.Environment.Environment)
+	_, err = p.Parse([]string{"stagin", "from", "main"})
+	assert.EqualError(t, err, `<environment> must be one of "staging","production" but got "stagin"`)
+}
+
 func TestDefaultCommand(t *testing.T) {
 	var cli struct {
 		One struct{} `cmd:"" default:"1"`

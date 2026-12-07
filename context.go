@@ -342,6 +342,9 @@ func (c *Context) Validate() error { //nolint: gocyclo
 
 		case path.Positional != nil:
 			value = path.Positional
+
+		case path.Argument != nil:
+			value = path.Argument.Argument
 		}
 		if value != nil && value.Tag.Enum != "" {
 			if err := checkEnum(value, value.Target); err != nil {
