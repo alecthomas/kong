@@ -570,24 +570,22 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 			}
 			c.scan.PushTyped(value[:size], ShortFlagToken)
 
-		case FlagToken:
-			if err := c.parseFlag(flags, token.String()); err != nil {
-				if isUnknownFlagError(err) && positional < len(node.Positional) && node.Positional[positional].PassthroughMode == PassThroughModeAll {
-					c.scan.Pop()
-					c.scan.PushTyped(token.String(), PositionalArgumentToken)
-				} else {
+		case FlagToken, ShortFlagToken:
+			arg := token.String()
+			if err := c.parseFlag(flags, arg); err != nil {
+				if !isUnknownFlagError(err) || positional >= len(node.Positional) || node.Positional[positional].PassthroughMode != PassThroughModeAll {
 					return err
 				}
-			}
-
-		case ShortFlagToken:
-			if err := c.parseFlag(flags, token.String()); err != nil {
-				if isUnknownFlagError(err) && positional < len(node.Positional) && node.Positional[positional].PassthroughMode == PassThroughModeAll {
-					c.scan.Pop()
-					c.scan.PushTyped(token.String(), PositionalArgumentToken)
-				} else {
-					return err
+				c.scan.Pop()
+				// Restore the argument's spelling before passing it through.
+				switch c.scan.Peek().Type {
+				case FlagValueToken:
+					arg += "=" + c.scan.Pop().String()
+				case ShortFlagTailToken:
+					arg += c.scan.Pop().String()
+				default:
 				}
+				c.scan.PushTyped(arg, PositionalArgumentToken)
 			}
 
 		case FlagValueToken:
