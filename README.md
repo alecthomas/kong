@@ -768,6 +768,11 @@ The default help output is usually sufficient, but if not there are two solution
 3. Use `ValueFormatter(HelpValueFormatter)` if you want to just customize the help text that is accompanied by flags and arguments.
 4. Use `Groups([]Group)` if you want to customize group titles or add a header.
 
+Use `kong.WithHelpCommands()` to also accept `app help command` and
+`app command help` as equivalents of `app command --help`. A command or
+alias already named `help` keeps its normal meaning. Use `--` before passing
+`help` as a positional value when the option is enabled.
+
 ### Injecting values into `Run()` methods
 
 There are several ways to inject values into `Run()` methods:

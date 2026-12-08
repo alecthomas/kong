@@ -519,6 +519,10 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 			case string:
 
 				switch {
+				case v == "help" && c.helpCommands && c.helpFlag != nil && !hasHelpCommand(node):
+					c.scan.Pop()
+					c.scan.PushTyped("help", FlagToken)
+
 				case v == "-":
 					fallthrough
 				default: //nolint
@@ -693,6 +697,24 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 		}
 	}
 	return c.maybeSelectDefault(flags, node)
+}
+
+// hasHelpCommand checks whether the application owns the help command name.
+func hasHelpCommand(node *Node) bool {
+	for _, child := range node.Children {
+		if child.Type != CommandNode {
+			continue
+		}
+		if child.Name == "help" {
+			return true
+		}
+		for _, alias := range child.Aliases {
+			if alias == "help" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkDefaultCmdFlags rejects flags that were parsed into node's "withargs"
