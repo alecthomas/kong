@@ -494,9 +494,7 @@ func (k *Kong) FatalIfErrorf(err error, args ...any) {
 //
 // "path" will have ~ and any variables expanded.
 func (k *Kong) LoadConfig(path string) (Resolver, error) {
-	var err error
-	path = ExpandPath(path)
-	path, err = interpolate(path, k.vars, nil)
+	path, err := k.expandConfigPath(path)
 	if err != nil {
 		return nil, err
 	}
@@ -507,4 +505,15 @@ func (k *Kong) LoadConfig(path string) (Resolver, error) {
 	defer r.Close()
 
 	return k.loader(r)
+}
+
+// expandConfigPath interpolates variables into a configuration file path, then
+// expands ~ and makes it absolute. Variables are interpolated first so that they
+// may hold an absolute or ~ path.
+func (k *Kong) expandConfigPath(path string) (string, error) {
+	path, err := interpolate(path, k.vars, nil)
+	if err != nil {
+		return "", err
+	}
+	return ExpandPath(path), nil
 }

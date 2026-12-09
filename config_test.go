@@ -3,6 +3,7 @@ package kong_test
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/alecthomas/assert/v2"
@@ -63,6 +64,33 @@ func TestConfigDoesNotMaskInvalidDefaultWithoutOverride(t *testing.T) {
 	p := mustNew(t, &cli, kong.Configuration(kong.JSON, config))
 	_, err := p.Parse(nil)
 	assert.Error(t, err)
+}
+
+func TestConfigurationPathVariables(t *testing.T) {
+	var cli struct {
+		Flag string `json:"flag,omitempty"`
+	}
+
+	config := makeConfig(t, map[string]string{"flag": "from-config"})
+
+	p := mustNew(t, &cli,
+		kong.Vars{"config_dir": filepath.Dir(config)},
+		kong.Configuration(kong.JSON, "${config_dir}/"+filepath.Base(config)),
+	)
+	_, err := p.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "from-config", cli.Flag)
+}
+
+func TestConfigurationPathUndefinedVariableIsSkipped(t *testing.T) {
+	var cli struct {
+		Flag string `json:"flag,omitempty"`
+	}
+
+	p := mustNew(t, &cli, kong.Configuration(kong.JSON, "${undefined_dir}/config.json"))
+	_, err := p.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "", cli.Flag)
 }
 
 func makeConfig(t *testing.T, config any) (path string) {
