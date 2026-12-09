@@ -30,10 +30,43 @@ func (c ConfigFlag) BeforeResolve(kong *Kong, ctx *Context, trace *Path) error {
 type VersionFlag bool
 
 // BeforeReset writes the version variable and terminates with a 0 exit status.
-func (v VersionFlag) BeforeReset(app *Kong, vars Vars) error {
+func (v VersionFlag) BeforeReset(app *Kong, vars Vars, ctx *Context, trace *Path) error {
+	if !versionFlagEnabled(ctx, trace) {
+		return nil
+	}
 	fmt.Fprintln(app.Stdout, vars["version"])
 	app.Exit(0)
 	return nil
+}
+
+// versionFlagEnabled reports whether the version flag is actually enabled.
+//
+// BeforeReset also runs for flags that were not given on the command line, so
+// the receiver alone is not enough: an environment variable set to "false" or
+// "0" must not print the version, and an invalid environment value must be
+// reported by Reset() instead of being masked by an exit.
+func versionFlagEnabled(ctx *Context, trace *Path) bool {
+	if ctx == nil || trace == nil || trace.Flag == nil {
+		return false
+	}
+	flag := trace.Flag
+	if value, ok := ctx.values[flag.Value]; ok {
+		enabled, _ := value.Interface().(VersionFlag)
+		return bool(enabled)
+	}
+	for _, env := range flag.Tag.Envs {
+		raw, ok := os.LookupEnv(env)
+		if !ok {
+			continue
+		}
+		enabled, err := parseBoolToken(Token{Value: raw})
+		return err == nil && enabled
+	}
+	if flag.HasDefault {
+		enabled, err := parseBoolToken(Token{Value: flag.Default})
+		return err == nil && enabled
+	}
+	return false
 }
 
 // ChangeDirFlag changes the current working directory to a path specified by a flag

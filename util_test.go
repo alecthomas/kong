@@ -43,6 +43,45 @@ func TestVersionFlag(t *testing.T) {
 	assert.Equal(t, 0, called)
 }
 
+func TestVersionFlagIgnoresFalseEnv(t *testing.T) {
+	for _, envar := range []string{"false", "0"} {
+		t.Run(envar, func(t *testing.T) {
+			t.Setenv("APP_VERSION", envar)
+			var cli struct {
+				Version VersionFlag
+				Command struct{} `cmd:""`
+			}
+			w := &strings.Builder{}
+			p, err := New(&cli, DefaultEnvars("APP"), Vars{"version": "0.1.1"})
+			assert.NoError(t, err)
+			p.Stdout = w
+			p.Exit = func(s int) { t.Fatalf("unexpected exit(%d)", s) }
+
+			ctx, err := p.Parse([]string{"command"})
+			assert.NoError(t, err)
+			assert.Equal(t, "command", ctx.Command())
+			assert.Equal(t, "", w.String())
+		})
+	}
+}
+
+func TestVersionFlagInvalidEnv(t *testing.T) {
+	t.Setenv("APP_VERSION", "")
+	var cli struct {
+		Version VersionFlag
+		Command struct{} `cmd:""`
+	}
+	w := &strings.Builder{}
+	p, err := New(&cli, DefaultEnvars("APP"), Vars{"version": "0.1.1"})
+	assert.NoError(t, err)
+	p.Stdout = w
+	p.Exit = func(s int) { t.Fatalf("unexpected exit(%d)", s) }
+
+	_, err = p.Parse([]string{"command"})
+	assert.Error(t, err)
+	assert.Equal(t, "", w.String())
+}
+
 func TestChangeDirFlag(t *testing.T) {
 	cwd, err := os.Getwd()
 	assert.NoError(t, err)
