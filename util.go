@@ -51,22 +51,45 @@ func versionFlagEnabled(ctx *Context, trace *Path) bool {
 	}
 	flag := trace.Flag
 	if value, ok := ctx.values[flag.Value]; ok {
-		enabled, _ := value.Interface().(VersionFlag)
-		return bool(enabled)
+		return versionFlagTrue(value)
 	}
 	for _, env := range flag.Tag.Envs {
 		raw, ok := os.LookupEnv(env)
 		if !ok {
 			continue
 		}
+		return versionFlagDecode(flag, raw)
+	}
+	if flag.HasDefault {
+		return versionFlagDecode(flag, flag.Default)
+	}
+	return false
+}
+
+func versionFlagDecode(flag *Flag, raw string) bool {
+	target := reflect.New(flag.Target.Type()).Elem()
+	if flag.Mapper == nil {
 		enabled, err := parseBoolToken(Token{Value: raw})
 		return err == nil && enabled
 	}
-	if flag.HasDefault {
-		enabled, err := parseBoolToken(Token{Value: flag.Default})
-		return err == nil && enabled
+	err := flag.Mapper.Decode(
+		&DecodeContext{
+			Value: flag.Value,
+			Scan:  ScanFromTokens(Token{Type: FlagValueToken, Value: raw}),
+		},
+		target,
+	)
+	return err == nil && versionFlagTrue(target)
+}
+
+func versionFlagTrue(value reflect.Value) bool {
+	for value.Kind() == reflect.Interface && !value.IsNil() {
+		value = value.Elem()
 	}
-	return false
+	if value.Kind() == reflect.Pointer {
+		return !value.IsNil() && value.Elem().Bool()
+	}
+	return value.Kind() == reflect.Bool && value.Bool()
 }
 
 // ChangeDirFlag changes the current working directory to a path specified by a flag

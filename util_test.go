@@ -1,8 +1,10 @@
 package kong
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -80,6 +82,61 @@ func TestVersionFlagInvalidEnv(t *testing.T) {
 	_, err = p.Parse([]string{"command"})
 	assert.Error(t, err)
 	assert.Equal(t, "", w.String())
+}
+
+func TestVersionFlagPointer(t *testing.T) {
+	var cli struct {
+		Version *VersionFlag
+	}
+	version := VersionFlag(true)
+	cli.Version = &version
+	w := &strings.Builder{}
+	p := Must(&cli, Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"--version"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
+type onOffMapper struct{}
+
+func (onOffMapper) Decode(ctx *DecodeContext, target reflect.Value) error {
+	switch ctx.Scan.Pop().Value {
+	case "on":
+		target.SetBool(true)
+	case "off":
+		target.SetBool(false)
+	default:
+		return fmt.Errorf("expected on or off")
+	}
+	return nil
+}
+
+func TestVersionFlagCustomMapperEnv(t *testing.T) {
+	t.Setenv("APP_VERSION", "on")
+	var cli struct {
+		Version VersionFlag
+		Command struct{} `cmd:""`
+	}
+	w := &strings.Builder{}
+	p := Must(
+		&cli,
+		DefaultEnvars("APP"),
+		TypeMapper(reflect.TypeOf(VersionFlag(false)), onOffMapper{}),
+		Vars{"version": "0.1.1"},
+	)
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"command"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
 }
 
 func TestChangeDirFlag(t *testing.T) {
