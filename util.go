@@ -99,13 +99,16 @@ func versionFlagTrue(value reflect.Value) bool {
 		return value.Bool()
 	case reflect.Struct:
 		// A mapped wrapper (BoolMapperValue) around VersionFlag: the parsed
-		// value is the wrapper, so inspect the embedded flag itself.
-		for i := 0; i < value.NumField(); i++ {
-			field := value.Field(i)
-			if field.Type() == versionFlagType && field.Bool() {
-				return true
+		// value is the wrapper, so inspect the embedded flag itself. Walk
+		// embedded fields the same way hook discovery does, so nested wrappers
+		// such as struct{ BaseVersion } are found too.
+		enabled := false
+		walkEmbedded(value, func(v reflect.Value) {
+			if !enabled && v.Type() == versionFlagType && v.Bool() {
+				enabled = true
 			}
-		}
+		})
+		return enabled
 	}
 	return false
 }

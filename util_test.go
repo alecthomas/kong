@@ -321,6 +321,45 @@ func TestVersionFlagEmbeddedMapper(t *testing.T) {
 	})
 }
 
+// BaseVersion embeds VersionFlag and is a BoolMapperValue itself.
+type BaseVersion struct{ VersionFlag }
+
+func (v *BaseVersion) Decode(ctx *DecodeContext) error {
+	if ctx.Scan.Peek().Type == FlagValueToken {
+		enabled, err := parseBoolToken(ctx.Scan.Pop())
+		if err != nil {
+			return err
+		}
+		v.VersionFlag = VersionFlag(enabled)
+		return nil
+	}
+	v.VersionFlag = true
+	return nil
+}
+
+func (v *BaseVersion) IsBool() bool { return true }
+
+// ReleaseVersion nests the version wrapper one level deeper, promoting the
+// mapper methods so both hook discovery and value resolution must recurse
+// through embedded fields.
+type ReleaseVersion struct{ BaseVersion }
+
+func TestVersionFlagNestedEmbeddedMapper(t *testing.T) {
+	var cli struct {
+		Version ReleaseVersion
+	}
+	w := &strings.Builder{}
+	p := Must(&cli, Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"--version"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
 func TestChangeDirFlag(t *testing.T) {
 	cwd, err := os.Getwd()
 	assert.NoError(t, err)
