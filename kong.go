@@ -382,6 +382,12 @@ func (k *Kong) applyHook(ctx *Context, name string) error {
 			}
 		}
 	}
+	// BeforeReset runs before defaults and env vars are applied, so a flag that
+	// takes its value from either has no value to reset yet; firing its hook
+	// here would act on a stale value (see the VersionFlag regression in #680).
+	if name == "BeforeReset" {
+		return nil
+	}
 	// Path[0] will always be the app root.
 	return k.applyHookToDefaultFlags(ctx, ctx.Path[0].Node(), name)
 }

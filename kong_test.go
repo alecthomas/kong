@@ -2662,6 +2662,44 @@ func TestVersionFlagShouldStillWork(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// #680: a version flag whose value comes from an env var must not print the
+// version. Before this, any value in the env var fired the BeforeReset hook.
+func TestVersionFlagEnvDoesNotPrintVersion(t *testing.T) {
+	tests := []struct {
+		name string
+		env  string
+		err  string
+	}{
+		{name: "False", env: "false"},
+		{name: "Zero", env: "0"},
+		{name: "True", env: "true"},
+		{name: "Empty", env: "", err: `bool value must be true, 1, yes, false, 0 or no but got ""`},
+		{name: "NotBool", env: "1.2.3", err: `bool value must be true, 1, yes, false, 0 or no but got "1.2.3"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("APP_VERSION", tt.env)
+			var cli struct {
+				Version kong.VersionFlag
+				Cmd     struct{} `cmd:""`
+			}
+			w := &strings.Builder{}
+			k := mustNew(t, &cli, kong.DefaultEnvars("APP"), kong.Vars{"version": "1.2.3"}, kong.Writers(w, w))
+			k.Exit = func(int) {}
+			_, err := k.Parse([]string{"cmd"})
+			if tt.err != "" {
+				if err == nil {
+					t.Fatalf("expected an error containing %q, got none", tt.err)
+				}
+				assert.Contains(t, err.Error(), tt.err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, "", w.String(), "version must not be printed for env value %q", tt.env)
+		})
+	}
+}
+
 func TestSliceDecoderHelpfulErrorMsg(t *testing.T) {
 	tests := []struct {
 		name string
