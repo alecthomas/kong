@@ -60,6 +60,12 @@ func versionFlagEnabled(ctx *Context, trace *Path) bool {
 	if trace.Command != nil {
 		return true
 	}
+	// A root grammar that embeds VersionFlag promotes BeforeReset to the
+	// application node. Selecting no node then cannot enable it, so read the
+	// embedded value directly.
+	if trace.App != nil {
+		return versionFlagTrue(trace.App.Target)
+	}
 	if ctx == nil {
 		return false
 	}
@@ -189,14 +195,32 @@ func versionFlagTrue(value reflect.Value) bool {
 	return false
 }
 
+// anonymousVisit identifies an already visited pointer target.
+type anonymousVisit struct {
+	pointer uintptr
+	typ     reflect.Type
+}
+
 // walkAnonymous calls visit on value and recursively on every anonymous field,
 // including unexported ones, dereferencing pointers. It is only used to read a
 // promoted VersionFlag and never for method discovery.
 func walkAnonymous(value reflect.Value, visit func(reflect.Value)) {
+	walkAnonymousSeen(value, visit, map[anonymousVisit]bool{})
+}
+
+func walkAnonymousSeen(value reflect.Value, visit func(reflect.Value), seen map[anonymousVisit]bool) {
 	if value.Kind() == reflect.Pointer {
 		if value.IsNil() {
 			return
 		}
+		// Anonymous fields may form a value cycle, for example an embedded
+		// pointer that a decoder points back at its parent. Visit each pointer
+		// target once, keyed by identity so shared values are still inspected.
+		key := anonymousVisit{pointer: value.Pointer(), typ: value.Type()}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
 		value = value.Elem()
 	}
 	if !value.IsValid() {
@@ -211,7 +235,7 @@ func walkAnonymous(value reflect.Value, visit func(reflect.Value)) {
 		if !t.Field(i).Anonymous {
 			continue
 		}
-		walkAnonymous(value.Field(i), visit)
+		walkAnonymousSeen(value.Field(i), visit, seen)
 	}
 }
 

@@ -534,6 +534,71 @@ func TestVersionFlagUnexportedBaseMapper(t *testing.T) {
 	assert.Equal(t, 0, called)
 }
 
+// cyclicVersionBase embeds VersionFlag behind an unexported anonymous base and
+// points back at itself, so the parsed value is a cycle. Hook discovery skips
+// unexported bases, but reading the promoted flag must still terminate.
+type cyclicVersionBase struct {
+	VersionFlag
+	*cyclicVersionBase
+}
+
+func (c *cyclicVersionBase) Decode(ctx *DecodeContext) error {
+	if ctx.Scan.Peek().Type == FlagValueToken {
+		if _, err := ctx.Scan.PopValue("value"); err != nil {
+			return err
+		}
+	}
+	c.cyclicVersionBase = c
+	c.VersionFlag = true
+	return nil
+}
+
+func (c *cyclicVersionBase) IsBool() bool { return true }
+
+type cyclicVersionWrapper struct{ cyclicVersionBase }
+
+func TestVersionFlagAnonymousPointerCycle(t *testing.T) {
+	var cli struct {
+		Version cyclicVersionWrapper
+	}
+	w := &strings.Builder{}
+	p := Must(&cli, Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"--version"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
+// TestVersionFlagOnApplicationNode covers a root grammar that embeds
+// VersionFlag directly. The promoted hook runs on the application trace, which
+// has no Flag, Argument or Positional, so the embedded value itself decides.
+func TestVersionFlagOnApplicationNode(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("%v", enabled), func(t *testing.T) {
+			cli := struct{ VersionFlag }{VersionFlag(enabled)}
+			w := &strings.Builder{}
+			p := Must(&cli, Vars{"version": "0.1.1"})
+			p.Stdout = w
+			called := 1
+			p.Exit = func(s int) { called = s }
+
+			_, err := p.Parse(nil)
+			assert.NoError(t, err)
+			if enabled {
+				assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+				assert.Equal(t, 0, called)
+			} else {
+				assert.Equal(t, "", strings.TrimSpace(w.String()))
+				assert.Equal(t, 1, called)
+			}
+		})
+	}
+}
+
 func TestChangeDirFlag(t *testing.T) {
 	cwd, err := os.Getwd()
 	assert.NoError(t, err)
