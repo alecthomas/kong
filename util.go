@@ -60,22 +60,65 @@ func versionFlagEnabled(ctx *Context, trace *Path) bool {
 	if trace.Command != nil {
 		return true
 	}
-	if ctx == nil || trace.Flag == nil {
+	if ctx == nil {
 		return false
 	}
-	flag := trace.Flag
+	// A branching positional argument that embeds VersionFlag promotes the hook
+	// to the argument node, so its trace also has no Flag. Selecting the branch
+	// enables it like a command, but an explicit false value for that node's
+	// version flag must still win over the selection.
+	if trace.Argument != nil {
+		for _, flag := range trace.Argument.Flags {
+			if !versionFlagTypeEmbeds(flag.Value.Target.Type()) {
+				continue
+			}
+			if enabled, ok := versionFlagValue(ctx, flag); ok {
+				return enabled
+			}
+		}
+		return true
+	}
+	if trace.Flag == nil {
+		return false
+	}
+	enabled, ok := versionFlagValue(ctx, trace.Flag)
+	return ok && enabled
+}
+
+// versionFlagValue resolves the effective value of a version flag from the
+// parsed command line, its environment variables, or its default. ok is false
+// when none of those supplied a value.
+func versionFlagValue(ctx *Context, flag *Flag) (enabled, ok bool) {
 	if value, ok := ctx.values[flag.Value]; ok {
-		return versionFlagTrue(value)
+		return versionFlagTrue(value), true
 	}
 	for _, env := range flag.Tag.Envs {
-		raw, ok := os.LookupEnv(env)
-		if !ok {
-			continue
+		if raw, ok := os.LookupEnv(env); ok {
+			return versionFlagDecode(flag, raw), true
 		}
-		return versionFlagDecode(flag, raw)
 	}
 	if flag.HasDefault {
-		return versionFlagDecode(flag, flag.Default)
+		return versionFlagDecode(flag, flag.Default), true
+	}
+	return false, false
+}
+
+// versionFlagTypeEmbeds reports whether t embeds VersionFlag, matching how the
+// promoted hook is discovered.
+func versionFlagTypeEmbeds(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == versionFlagType {
+		return true
+	}
+	if t.Kind() != reflect.Struct {
+		return false
+	}
+	for i := 0; i < t.NumField(); i++ {
+		if t.Field(i).Anonymous && versionFlagTypeEmbeds(t.Field(i).Type) {
+			return true
+		}
 	}
 	return false
 }

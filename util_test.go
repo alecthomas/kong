@@ -380,6 +380,54 @@ func TestVersionFlagOnVersionCommand(t *testing.T) {
 	assert.Equal(t, 0, called)
 }
 
+// VersionArgument embeds VersionFlag in a branching positional argument whose
+// first positional selects the branch. The promoted hook runs on the selected
+// argument's trace, which has no Flag.
+type VersionArgument struct {
+	VersionFlag
+	Version string `arg:""`
+}
+
+func TestVersionFlagOnVersionArgument(t *testing.T) {
+	var cli struct {
+		Version VersionArgument `arg:""`
+	}
+	w := &strings.Builder{}
+	p := Must(&cli, Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"version"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
+// VersionArgumentWithFlag also exposes a parsed boolean version flag on the
+// argument node, which must not be overridden by merely selecting the branch.
+type VersionArgumentWithFlag struct {
+	VersionFlag
+	Version string      `arg:""`
+	Force   VersionFlag `name:"version"`
+}
+
+func TestVersionFlagOnVersionArgumentExplicitFalse(t *testing.T) {
+	var cli struct {
+		Version VersionArgumentWithFlag `arg:""`
+	}
+	w := &strings.Builder{}
+	p := Must(&cli, Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"version", "--version=false"})
+	assert.NoError(t, err)
+	assert.Equal(t, "", strings.TrimSpace(w.String()))
+	assert.Equal(t, 1, called)
+}
+
 // unexportedVersionBase embeds VersionFlag behind an unexported anonymous
 // field, exercising getMethods' promoted-method fallback.
 type unexportedVersionBase struct{ VersionFlag }
