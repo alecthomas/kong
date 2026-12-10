@@ -360,6 +360,66 @@ func TestVersionFlagNestedEmbeddedMapper(t *testing.T) {
 	assert.Equal(t, 0, called)
 }
 
+// VersionCommand embeds VersionFlag in a command, so the promoted hook runs on
+// the command's trace rather than on a flag trace.
+type VersionCommand struct{ VersionFlag }
+
+func TestVersionFlagOnVersionCommand(t *testing.T) {
+	var cli struct {
+		Version VersionCommand `cmd:"" name:"version"`
+	}
+	w := &strings.Builder{}
+	p := Must(&cli, Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"version"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
+// unexportedVersionBase embeds VersionFlag behind an unexported anonymous
+// field, exercising getMethods' promoted-method fallback.
+type unexportedVersionBase struct{ VersionFlag }
+
+func (v *unexportedVersionBase) Decode(ctx *DecodeContext) error {
+	if ctx.Scan.Peek().Type == FlagValueToken {
+		enabled, err := parseBoolToken(ctx.Scan.Pop())
+		if err != nil {
+			return err
+		}
+		v.VersionFlag = VersionFlag(enabled)
+		return nil
+	}
+	v.VersionFlag = true
+	return nil
+}
+
+func (v *unexportedVersionBase) IsBool() bool { return true }
+
+type unexportedVersionWrapper struct{ unexportedVersionBase }
+
+func TestVersionFlagUnexportedBaseMapper(t *testing.T) {
+	var cli struct {
+		Version unexportedVersionWrapper
+		Command struct{} `cmd:"" name:"run"`
+	}
+	w := &strings.Builder{}
+	p := Must(&cli, Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	// The fake Exit returns, so Parse still reaches missing-command validation;
+	// the hook must have printed the version and asked to exit first.
+	_, err := p.Parse([]string{"--version"})
+	assert.Error(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
 func TestChangeDirFlag(t *testing.T) {
 	cwd, err := os.Getwd()
 	assert.NoError(t, err)

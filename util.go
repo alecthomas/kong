@@ -51,7 +51,16 @@ func (*VersionFlag) BeforeReset(app *Kong, vars Vars, ctx *Context, trace *Path)
 // "0" must not print the version, and an invalid environment value must be
 // reported by Reset() instead of being masked by an exit.
 func versionFlagEnabled(ctx *Context, trace *Path) bool {
-	if ctx == nil || trace == nil || trace.Flag == nil {
+	if trace == nil {
+		return false
+	}
+	// A command that embeds VersionFlag promotes BeforeReset to the command
+	// itself. The hook then runs on the selected command's trace, which has no
+	// Flag, so selecting the version command is what enables it.
+	if trace.Command != nil {
+		return true
+	}
+	if ctx == nil || trace.Flag == nil {
 		return false
 	}
 	flag := trace.Flag
@@ -103,14 +112,47 @@ func versionFlagTrue(value reflect.Value) bool {
 		// embedded fields the same way hook discovery does, so nested wrappers
 		// such as struct{ BaseVersion } are found too.
 		enabled := false
-		walkEmbedded(value, func(v reflect.Value) {
+		visit := func(v reflect.Value) {
 			if !enabled && v.Type() == versionFlagType && v.Bool() {
 				enabled = true
 			}
-		})
+		}
+		walkEmbedded(value, visit)
+		if !enabled {
+			// getMethods falls back to a compiler-generated method wrapper for
+			// unexported anonymous bases, but walkEmbedded cannot visit those
+			// fields. Inspect them too, or a promoted version hook prints nothing.
+			walkAnonymous(value, visit)
+		}
 		return enabled
 	}
 	return false
+}
+
+// walkAnonymous calls visit on value and recursively on every anonymous field,
+// including unexported ones, dereferencing pointers. It is only used to read a
+// promoted VersionFlag and never for method discovery.
+func walkAnonymous(value reflect.Value, visit func(reflect.Value)) {
+	if value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return
+		}
+		value = value.Elem()
+	}
+	if !value.IsValid() {
+		return
+	}
+	visit(value)
+	if value.Kind() != reflect.Struct {
+		return
+	}
+	t := value.Type()
+	for i := 0; i < value.NumField(); i++ {
+		if !t.Field(i).Anonymous {
+			continue
+		}
+		walkAnonymous(value.Field(i), visit)
+	}
 }
 
 // ChangeDirFlag changes the current working directory to a path specified by a flag
