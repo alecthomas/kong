@@ -72,33 +72,40 @@ func versionFlagEnabled(ctx *Context, trace *Path) bool {
 			if !versionFlagTypeEmbeds(flag.Value.Target.Type()) {
 				continue
 			}
-			if enabled, ok := versionFlagValue(ctx, flag); ok {
+			if enabled, ok := versionFlagValue(ctx, flag.Value); ok {
 				return enabled
 			}
 		}
 		return true
 	}
+	// A non-branching positional that promotes the hook from an embedded
+	// VersionFlag has neither Flag nor Argument on its trace. Inspect the
+	// parsed value directly; an explicit false must still lose.
+	if trace.Positional != nil {
+		enabled, ok := versionFlagValue(ctx, trace.Positional)
+		return ok && enabled
+	}
 	if trace.Flag == nil {
 		return false
 	}
-	enabled, ok := versionFlagValue(ctx, trace.Flag)
+	enabled, ok := versionFlagValue(ctx, trace.Flag.Value)
 	return ok && enabled
 }
 
 // versionFlagValue resolves the effective value of a version flag from the
 // parsed command line, its environment variables, or its default. ok is false
 // when none of those supplied a value.
-func versionFlagValue(ctx *Context, flag *Flag) (enabled, ok bool) {
-	if value, ok := ctx.values[flag.Value]; ok {
-		return versionFlagTrue(value), true
+func versionFlagValue(ctx *Context, value *Value) (enabled, ok bool) {
+	if parsed, ok := ctx.values[value]; ok {
+		return versionFlagTrue(parsed), true
 	}
-	for _, env := range flag.Tag.Envs {
+	for _, env := range value.Tag.Envs {
 		if raw, ok := os.LookupEnv(env); ok {
-			return versionFlagDecode(flag, raw), true
+			return versionFlagDecode(value, raw), true
 		}
 	}
-	if flag.HasDefault {
-		return versionFlagDecode(flag, flag.Default), true
+	if value.HasDefault {
+		return versionFlagDecode(value, value.Default), true
 	}
 	return false, false
 }
@@ -106,6 +113,10 @@ func versionFlagValue(ctx *Context, flag *Flag) (enabled, ok bool) {
 // versionFlagTypeEmbeds reports whether t embeds VersionFlag, matching how the
 // promoted hook is discovered.
 func versionFlagTypeEmbeds(t reflect.Type) bool {
+	return versionFlagTypeEmbedsSeen(t, map[reflect.Type]bool{})
+}
+
+func versionFlagTypeEmbedsSeen(t reflect.Type, seen map[reflect.Type]bool) bool {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -115,24 +126,30 @@ func versionFlagTypeEmbeds(t reflect.Type) bool {
 	if t.Kind() != reflect.Struct {
 		return false
 	}
+	// Mapped types may embed themselves through an anonymous pointer field,
+	// giving their type graph a cycle. Stop before re-entering such a type.
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
 	for i := 0; i < t.NumField(); i++ {
-		if t.Field(i).Anonymous && versionFlagTypeEmbeds(t.Field(i).Type) {
+		if t.Field(i).Anonymous && versionFlagTypeEmbedsSeen(t.Field(i).Type, seen) {
 			return true
 		}
 	}
 	return false
 }
 
-func versionFlagDecode(flag *Flag, raw string) bool {
-	target := reflect.New(flag.Target.Type()).Elem()
+func versionFlagDecode(value *Value, raw string) bool {
+	target := reflect.New(value.Target.Type()).Elem()
 	// Decode into a usable target, matching Value.Parse: mappers may be
 	// registered on a pointer type and expect an allocated pointer.
 	if target.Kind() == reflect.Pointer && target.IsNil() {
 		target.Set(reflect.New(target.Type().Elem()))
 	}
-	err := flag.Mapper.Decode(
+	err := value.Mapper.Decode(
 		&DecodeContext{
-			Value: flag.Value,
+			Value: value,
 			Scan:  ScanFromTokens(Token{Type: FlagValueToken, Value: raw}),
 		},
 		target,

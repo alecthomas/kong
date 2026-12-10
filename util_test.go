@@ -428,6 +428,72 @@ func TestVersionFlagOnVersionArgumentExplicitFalse(t *testing.T) {
 	assert.Equal(t, 1, called)
 }
 
+// RecursiveValue is a mapped type that embeds itself through an anonymous
+// pointer field, so its type graph is cyclic. Detecting a VersionFlag among
+// the argument's flags must not recurse into it forever.
+type RecursiveValue struct {
+	*RecursiveValue
+}
+
+func (r *RecursiveValue) Decode(ctx *DecodeContext) error {
+	_, err := ctx.Scan.PopValue("value")
+	return err
+}
+
+// VersionArgumentWithRecursiveFlag carries an unrelated, unset recursive
+// mapped flag alongside the promoted version hook. Selecting the branch checks
+// every flag on the argument, including this one.
+type VersionArgumentWithRecursiveFlag struct {
+	VersionFlag
+	Version string         `arg:""`
+	Rec     RecursiveValue `name:"rec"`
+}
+
+func TestVersionFlagOnVersionArgumentWithRecursiveFlag(t *testing.T) {
+	var cli struct {
+		Version VersionArgumentWithRecursiveFlag `arg:""`
+	}
+	w := &strings.Builder{}
+	p := Must(&cli, Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"version"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
+// VersionPositional is a non-branching positional mapped value that promotes
+// the version hook. Its trace has neither Flag nor Argument set, so the parsed
+// positional value itself must be inspected.
+type VersionPositional struct{ VersionFlag }
+
+func (v *VersionPositional) Decode(ctx *DecodeContext) error {
+	if _, err := ctx.Scan.PopValue("value"); err != nil {
+		return err
+	}
+	v.VersionFlag = true
+	return nil
+}
+
+func TestVersionFlagOnMappedPositional(t *testing.T) {
+	var cli struct {
+		Version VersionPositional `arg:""`
+	}
+	w := &strings.Builder{}
+	p := Must(&cli, Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"on"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
 // unexportedVersionBase embeds VersionFlag behind an unexported anonymous
 // field, exercising getMethods' promoted-method fallback.
 type unexportedVersionBase struct{ VersionFlag }
