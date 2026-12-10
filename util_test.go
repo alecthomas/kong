@@ -102,6 +102,57 @@ func TestVersionFlagPointer(t *testing.T) {
 	assert.Equal(t, 0, called)
 }
 
+func TestVersionFlagPointerNil(t *testing.T) {
+	var cli struct {
+		Version *VersionFlag
+	}
+	w := &strings.Builder{}
+	p := Must(&cli, Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"--version"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
+func TestVersionFlagPointerEnv(t *testing.T) {
+	t.Setenv("APP_VERSION", "true")
+	var cli struct {
+		Version *VersionFlag
+		Command struct{} `cmd:""`
+	}
+	w := &strings.Builder{}
+	p := Must(&cli, DefaultEnvars("APP"), Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"command"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
+func TestVersionFlagPointerDefault(t *testing.T) {
+	var cli struct {
+		Version *VersionFlag `default:"true"`
+		Command struct{}     `cmd:""`
+	}
+	w := &strings.Builder{}
+	p := Must(&cli, Vars{"version": "0.1.1"})
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"command"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
 type onOffMapper struct{}
 
 func (onOffMapper) Decode(ctx *DecodeContext, target reflect.Value) error {
@@ -137,6 +188,137 @@ func TestVersionFlagCustomMapperEnv(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
 	assert.Equal(t, 0, called)
+}
+
+func TestVersionFlagCustomMapperDefault(t *testing.T) {
+	var cli struct {
+		Version VersionFlag `default:"on"`
+		Command struct{}    `cmd:""`
+	}
+	w := &strings.Builder{}
+	p := Must(
+		&cli,
+		TypeMapper(reflect.TypeOf(VersionFlag(false)), onOffMapper{}),
+		Vars{"version": "0.1.1"},
+	)
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"command"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
+// pointerVersionMapper is registered for *VersionFlag and requires Kong to
+// allocate the pointer target before decoding, as Value.Parse does.
+type pointerVersionMapper struct{}
+
+func (pointerVersionMapper) Decode(ctx *DecodeContext, target reflect.Value) error {
+	if target.Kind() != reflect.Pointer || target.IsNil() {
+		return fmt.Errorf("expected an allocated pointer target")
+	}
+	enabled, err := parseBoolToken(ctx.Scan.Pop())
+	if err != nil {
+		return err
+	}
+	target.Elem().SetBool(enabled)
+	return nil
+}
+
+func TestVersionFlagPointerMapperEnv(t *testing.T) {
+	t.Setenv("APP_VERSION", "true")
+	var cli struct {
+		Version *VersionFlag
+		Command struct{} `cmd:""`
+	}
+	w := &strings.Builder{}
+	p := Must(
+		&cli,
+		DefaultEnvars("APP"),
+		TypeMapper(reflect.TypeOf((*VersionFlag)(nil)), pointerVersionMapper{}),
+		Vars{"version": "0.1.1"},
+	)
+	p.Stdout = w
+	called := 1
+	p.Exit = func(s int) { called = s }
+
+	_, err := p.Parse([]string{"command"})
+	assert.NoError(t, err)
+	assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+	assert.Equal(t, 0, called)
+}
+
+// versionMapperWrapper is a BoolMapperValue that embeds VersionFlag.
+type versionMapperWrapper struct{ VersionFlag }
+
+func (v *versionMapperWrapper) Decode(ctx *DecodeContext) error {
+	if ctx.Scan.Peek().Type == FlagValueToken {
+		enabled, err := parseBoolToken(ctx.Scan.Pop())
+		if err != nil {
+			return err
+		}
+		v.VersionFlag = VersionFlag(enabled)
+		return nil
+	}
+	v.VersionFlag = true
+	return nil
+}
+
+func (v *versionMapperWrapper) IsBool() bool { return true }
+
+func TestVersionFlagEmbeddedMapper(t *testing.T) {
+	t.Run("Argv", func(t *testing.T) {
+		var cli struct {
+			Version versionMapperWrapper
+		}
+		w := &strings.Builder{}
+		p := Must(&cli, Vars{"version": "0.1.1"})
+		p.Stdout = w
+		called := 1
+		p.Exit = func(s int) { called = s }
+
+		_, err := p.Parse([]string{"--version"})
+		assert.NoError(t, err)
+		assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+		assert.Equal(t, 0, called)
+	})
+
+	t.Run("Env", func(t *testing.T) {
+		t.Setenv("APP_VERSION", "true")
+		var cli struct {
+			Version versionMapperWrapper
+			Command struct{} `cmd:""`
+		}
+		w := &strings.Builder{}
+		p := Must(&cli, DefaultEnvars("APP"), Vars{"version": "0.1.1"})
+		p.Stdout = w
+		called := 1
+		p.Exit = func(s int) { called = s }
+
+		_, err := p.Parse([]string{"command"})
+		assert.NoError(t, err)
+		assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+		assert.Equal(t, 0, called)
+	})
+
+	t.Run("Default", func(t *testing.T) {
+		var cli struct {
+			Version versionMapperWrapper `default:"true"`
+			Command struct{}             `cmd:""`
+		}
+		w := &strings.Builder{}
+		p := Must(&cli, Vars{"version": "0.1.1"})
+		p.Stdout = w
+		called := 1
+		p.Exit = func(s int) { called = s }
+
+		_, err := p.Parse([]string{"command"})
+		assert.NoError(t, err)
+		assert.Equal(t, "0.1.1", strings.TrimSpace(w.String()))
+		assert.Equal(t, 0, called)
+	})
 }
 
 func TestChangeDirFlag(t *testing.T) {

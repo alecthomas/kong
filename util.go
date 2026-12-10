@@ -29,8 +29,13 @@ func (c ConfigFlag) BeforeResolve(kong *Kong, ctx *Context, trace *Path) error {
 // VersionFlag is a flag type that can be used to display a version number, stored in the "version" variable.
 type VersionFlag bool
 
+var versionFlagType = reflect.TypeOf(VersionFlag(false))
+
 // BeforeReset writes the version variable and terminates with a 0 exit status.
-func (v VersionFlag) BeforeReset(app *Kong, vars Vars, ctx *Context, trace *Path) error {
+//
+// A pointer receiver keeps the hook safe when a *VersionFlag field is still
+// nil at BeforeReset time (Apply runs later).
+func (*VersionFlag) BeforeReset(app *Kong, vars Vars, ctx *Context, trace *Path) error {
 	if !versionFlagEnabled(ctx, trace) {
 		return nil
 	}
@@ -68,9 +73,10 @@ func versionFlagEnabled(ctx *Context, trace *Path) bool {
 
 func versionFlagDecode(flag *Flag, raw string) bool {
 	target := reflect.New(flag.Target.Type()).Elem()
-	if flag.Mapper == nil {
-		enabled, err := parseBoolToken(Token{Value: raw})
-		return err == nil && enabled
+	// Decode into a usable target, matching Value.Parse: mappers may be
+	// registered on a pointer type and expect an allocated pointer.
+	if target.Kind() == reflect.Pointer && target.IsNil() {
+		target.Set(reflect.New(target.Type().Elem()))
 	}
 	err := flag.Mapper.Decode(
 		&DecodeContext{
@@ -86,10 +92,22 @@ func versionFlagTrue(value reflect.Value) bool {
 	for value.Kind() == reflect.Interface && !value.IsNil() {
 		value = value.Elem()
 	}
-	if value.Kind() == reflect.Pointer {
-		return !value.IsNil() && value.Elem().Bool()
+	switch value.Kind() {
+	case reflect.Pointer:
+		return !value.IsNil() && versionFlagTrue(value.Elem())
+	case reflect.Bool:
+		return value.Bool()
+	case reflect.Struct:
+		// A mapped wrapper (BoolMapperValue) around VersionFlag: the parsed
+		// value is the wrapper, so inspect the embedded flag itself.
+		for i := 0; i < value.NumField(); i++ {
+			field := value.Field(i)
+			if field.Type() == versionFlagType && field.Bool() {
+				return true
+			}
+		}
 	}
-	return value.Kind() == reflect.Bool && value.Bool()
+	return false
 }
 
 // ChangeDirFlag changes the current working directory to a path specified by a flag
