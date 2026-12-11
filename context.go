@@ -821,30 +821,33 @@ func (c *Context) resolveEarly() error {
 			}
 			result := c.lookupResolver(resolver, index, path, value)
 			if result.lookupErr != nil {
-				c.earlyValues[value] = result
-				return nil
+				selected = result
+				break
 			}
 			if result.raw != nil {
 				selected = result
 			}
 		}
-		if selected.raw == nil {
-			return nil
+		if selected.raw != nil && selected.lookupErr == nil {
+			// Initial values are visible to hooks through the grammar fields.
+			// Keep the argv values separate so they still win in Resolve and Apply.
+			target := newDecodeTarget(value.Target.Type())
+			wasSet := value.Set
+			value.Set = false
+			selected.decodeErr = selected.decode(value, target)
+			if selected.decodeErr == nil {
+				value.Apply(target)
+				c.setOrigin(value, selected.origin)
+			} else {
+				value.Set = wasSet
+			}
 		}
 
-		// Initial values are visible to hooks through the grammar fields.
-		// Keep the argv values separate so they still win in Resolve and Apply.
-		target := newDecodeTarget(value.Target.Type())
-		wasSet := value.Set
-		value.Set = false
-		selected.decodeErr = selected.decode(value, target)
-		c.earlyValues[value] = selected
-		if selected.decodeErr != nil {
-			value.Set = wasSet
-			return nil
+		// Resolve reports lookup errors in registration order and reports a
+		// decode error only if its source wins.
+		if selected.raw != nil || selected.lookupErr != nil {
+			c.earlyValues[value] = selected
 		}
-		value.Apply(target)
-		c.setOrigin(value, selected.origin)
 		return nil
 	})
 }
@@ -966,6 +969,7 @@ func newDecodeTarget(typ reflect.Type) reflect.Value {
 		value.Set(reflect.MakeSlice(typ, 0, 0))
 	case reflect.Map:
 		value.Set(reflect.MakeMap(typ))
+	default:
 	}
 	return value
 }
