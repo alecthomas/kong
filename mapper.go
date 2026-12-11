@@ -388,7 +388,8 @@ func intDecoder(bits int) MapperFunc { //nolint: dupl
 			sv = fmt.Sprintf("%v", v)
 
 		case float32, float64:
-			sv = fmt.Sprintf("%0.f", v)
+			// Don't round: a fractional value must be rejected, not silently altered.
+			sv = strconv.FormatFloat(reflect.ValueOf(v).Float(), 'f', -1, 64)
 
 		default:
 			return fmt.Errorf("expected an int but got %q (%T)", t, t.Value)
@@ -417,7 +418,8 @@ func uintDecoder(bits int) MapperFunc { //nolint: dupl
 			sv = fmt.Sprintf("%v", v)
 
 		case float32, float64:
-			sv = fmt.Sprintf("%0.f", v)
+			// Don't round: a fractional value must be rejected, not silently altered.
+			sv = strconv.FormatFloat(reflect.ValueOf(v).Float(), 'f', -1, 64)
 
 		default:
 			return fmt.Errorf("expected an int but got %q (%T)", t, t.Value)

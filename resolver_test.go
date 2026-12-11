@@ -769,3 +769,26 @@ func TestValidatingResolverErrors(t *testing.T) {
 	_, err := mustNew(t, &cli, kong.Resolvers(resolver)).Parse(nil)
 	assert.EqualError(t, err, "invalid")
 }
+
+func TestResolverRejectsFractionalInteger(t *testing.T) {
+	var cli struct {
+		N int
+		U uint
+	}
+	for _, doc := range []string{`{"n": 1.5}`, `{"u": 2.5}`} {
+		resolver, err := kong.JSON(strings.NewReader(doc))
+		assert.NoError(t, err)
+		p, err := kong.New(&cli, kong.Resolvers(resolver))
+		assert.NoError(t, err)
+		_, err = p.Parse(nil)
+		assert.Error(t, err)
+	}
+
+	resolver, err := kong.JSON(strings.NewReader(`{"n": 3.0}`))
+	assert.NoError(t, err)
+	p, err := kong.New(&cli, kong.Resolvers(resolver))
+	assert.NoError(t, err)
+	_, err = p.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, 3, cli.N)
+}
