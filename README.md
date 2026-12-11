@@ -3,7 +3,7 @@
 
 # Kong is a command-line parser for Go
 
-[![](https://godoc.org/github.com/alecthomas/kong?status.svg)](http://godoc.org/github.com/alecthomas/kong) [![CircleCI](https://img.shields.io/circleci/project/github/alecthomas/kong.svg)](https://circleci.com/gh/alecthomas/kong) [![Go Report Card](https://goreportcard.com/badge/github.com/alecthomas/kong)](https://goreportcard.com/report/github.com/alecthomas/kong) [![Slack chat](https://img.shields.io/static/v1?logo=slack&style=flat&label=slack&color=green&message=gophers)](https://gophers.slack.com/messages/CN9DS8YF3)
+[![Go Reference](https://pkg.go.dev/badge/github.com/alecthomas/kong.svg)](https://pkg.go.dev/github.com/alecthomas/kong) [![CI](https://github.com/alecthomas/kong/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/alecthomas/kong/actions/workflows/ci.yml) [![Go Report Card](https://goreportcard.com/badge/github.com/alecthomas/kong)](https://goreportcard.com/report/github.com/alecthomas/kong) [![Slack chat](https://img.shields.io/static/v1?logo=slack&style=flat&label=slack&color=green&message=gophers)](https://gophers.slack.com/messages/CN9DS8YF3)
 
 - [Version 1.0.0 Release](#version-100-release)
 - [Introduction](#introduction)
@@ -557,7 +557,7 @@ for decoding values. Kong also includes builtin support for many common Go types
 | `*url.URL`      | Populated with `url.Parse()`.                                                                               |
 
 For more fine-grained control, if a field implements the
-[MapperValue](https://godoc.org/github.com/alecthomas/kong#MapperValue)
+[MapperValue](https://pkg.go.dev/github.com/alecthomas/kong#MapperValue)
 interface it will be used to decode arguments into the field.
 
 ## Supported tags
@@ -701,7 +701,7 @@ normal validation.
 
 Each Kong parser can be configured via functional options passed to `New(cli any, options...Option)`.
 
-The full set of options can be found [here](https://godoc.org/github.com/alecthomas/kong#Option).
+The full set of options can be found [here](https://pkg.go.dev/github.com/alecthomas/kong#Option).
 
 ### `Name(help)` and `Description(help)` - set the application name description
 
@@ -775,7 +775,7 @@ All builtin Go types (as well as a bunch of useful stdlib types like `time.Time`
 
 The default help output is usually sufficient, but if not there are two solutions.
 
-1. Use `ConfigureHelp(HelpOptions)` to configure how help is formatted (see [HelpOptions](https://godoc.org/github.com/alecthomas/kong#HelpOptions) for details).
+1. Use `ConfigureHelp(HelpOptions)` to configure how help is formatted (see [HelpOptions](https://pkg.go.dev/github.com/alecthomas/kong#HelpOptions) for details).
 2. Custom help can be wired into Kong via the `Help(HelpFunc)` option. The `HelpFunc` is passed a `Context`, which contains the parsed context for the current command-line. See the implementation of `DefaultHelpPrinter` for an example.
 3. Use `ValueFormatter(HelpValueFormatter)` if you want to just customize the help text that is accompanied by flags and arguments.
 4. Use `Groups([]Group)` if you want to customize group titles or add a header.
@@ -791,4 +791,4 @@ There are several ways to inject values into `Run()` methods:
 
 ### Other options
 
-The full set of options can be found [here](https://godoc.org/github.com/alecthomas/kong#Option).
+The full set of options can be found [here](https://pkg.go.dev/github.com/alecthomas/kong#Option).
