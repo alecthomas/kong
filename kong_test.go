@@ -2494,6 +2494,24 @@ func TestPassthroughArgs(t *testing.T) {
 			"",
 			[]string{"--unrecognized-flag", "something"},
 		},
+		{
+			"UnrecognizedFlagWithAttachedValue",
+			[]string{"--unrecognized-flag=key=value", "--flag", "something"},
+			"",
+			[]string{"--unrecognized-flag=key=value", "--flag", "something"},
+		},
+		{
+			"UnrecognizedFlagWithEmptyAttachedValue",
+			[]string{"--unrecognized-flag=", "something"},
+			"",
+			[]string{"--unrecognized-flag=", "something"},
+		},
+		{
+			"UnrecognizedShortFlagCluster",
+			[]string{"-xyz", "something"},
+			"",
+			[]string{"-xyz", "something"},
+		},
 	}
 	for _, test := range tests {
 		test := test
@@ -2509,6 +2527,20 @@ func TestPassthroughArgs(t *testing.T) {
 			assert.Equal(t, test.cmdArgs, cli.Args)
 		})
 	}
+}
+
+func TestPassthroughArgsAfterRecognizedShortFlag(t *testing.T) {
+	var cli struct {
+		Verbose bool     `short:"v"`
+		Args    []string `arg:"" optional:"" passthrough:""`
+	}
+	p := mustNew(t, &cli)
+	ctx, err := p.Parse([]string{"-v出力", "something"})
+	assert.NoError(t, err)
+	assert.True(t, cli.Verbose)
+	assert.Equal(t, []string{"-出力", "something"}, cli.Args)
+	assert.Equal(t, commandLine("-v at argument 1"), ctx.Origin(valueFor(t, p, &cli.Verbose)))
+	assert.Equal(t, []kong.Origin{commandLine("argument 1"), commandLine("argument 2")}, ctx.Origins(valueFor(t, p, &cli.Args)))
 }
 
 func TestPassthroughPartial(t *testing.T) {
