@@ -3,7 +3,6 @@ package kong
 import (
 	"fmt"
 	"math"
-	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -373,6 +372,16 @@ func (v *Value) Parse(scan *Scanner, target reflect.Value) (err error) {
 	return nil
 }
 
+// parseResolved stages Target so decoders writing through DecodeContext.Value.Target
+// update the value later applied to the grammar field.
+func (v *Value) parseResolved(raw any, target reflect.Value) error {
+	original := v.Target
+	v.Target = target
+	err := v.Parse(Scan().PushTyped(raw, FlagValueToken), target)
+	v.Target = original
+	return err
+}
+
 // Apply value to field.
 func (v *Value) Apply(value reflect.Value) {
 	v.Target.Set(value)
@@ -394,8 +403,7 @@ func (v *Value) applyDefault() (Origin, error) {
 	return Origin{Source: existingSource}, nil
 }
 
-// Reset this value to its default, either the zero value or the parsed result of its envar,
-// or its "default" tag.
+// Reset this value to its default or the zero value.
 //
 // Does not include resolvers.
 func (v *Value) Reset() error {
@@ -406,18 +414,6 @@ func (v *Value) Reset() error {
 // reset is Reset, also returning the origin of the resulting value.
 func (v *Value) reset() (Origin, error) {
 	v.Target.Set(reflect.Zero(v.Target.Type()))
-	for _, env := range v.Tag.Envs {
-		envar, ok := os.LookupEnv(env)
-		// Parse the first set ENV in the list, even if it is empty.
-		if ok {
-			origin := Origin{Source: "env", Location: env}
-			err := v.Parse(ScanFromTokens(Token{Type: FlagValueToken, Value: envar}), v.Target)
-			if err != nil {
-				return origin, fmt.Errorf("%s (from envar %s=%q)", err, env, envar)
-			}
-			return origin, nil
-		}
-	}
 	if v.HasDefault {
 		return Origin{Source: "default"}, v.Parse(ScanFromTokens(Token{Type: FlagValueToken, Value: v.Default}), v.Target)
 	}

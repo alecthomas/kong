@@ -3,7 +3,6 @@ package kong
 import (
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"sort"
 	"strconv"
@@ -284,16 +283,15 @@ func (c *Context) Empty() bool {
 
 // Validate the current context.
 func (c *Context) Validate() error { //nolint: gocyclo
-	// Only check nodes on the selected command path: an envar shared with
-	// another command may hold a value that is invalid there.
+	// Only check defaults on the selected command path; other commands may
+	// have defaults that are invalid for the selected command.
 	for _, path := range c.Path {
 		node := path.Node()
 		if node == nil {
 			continue
 		}
 		for _, value := range node.Values() {
-			ok := atLeastOneEnvSet(value.Tag.Envs)
-			if value.Enum != "" && (!value.Required || value.HasDefault || (len(value.Tag.Envs) != 0 && ok)) {
+			if value.Enum != "" && (!value.Required || value.HasDefault) {
 				if err := checkEnum(value, value.Target); err != nil {
 					return err
 				}
@@ -448,14 +446,13 @@ func (c *Context) Reset() error {
 		}
 		origin, err := value.reset()
 		if err != nil && !selected[value] {
-			// An envar shared with a node outside the selected command path
-			// may not parse there; that must not fail this parse.
+			// Defaults on commands outside the selected path must not fail this parse.
 			value.Target.Set(reflect.Zero(value.Target.Type()))
 			origin = Origin{}
 			err = nil
 		}
 		c.setOrigin(value, origin)
-		if err != nil && len(c.combineResolvers()) != 0 {
+		if err != nil && (len(c.Kong.resolvers) != 0 || len(c.resolvers) != 0) {
 			// A resolver may supply a valid value after defaults are reset.
 			// Keep the error so Resolve can return it if no value overrides it.
 			c.resetErrors[value] = err
@@ -757,55 +754,28 @@ func (c *Context) maybeSelectDefault(flags []*Flag, node *Node) error {
 	return nil
 }
 
-// Resolve walks through the traced path, applying resolvers to any unset flags.
+// Resolve walks the traced path, applying resolvers to unset flags and
+// positional resolvers to omitted positionals.
 func (c *Context) Resolve() error {
 	resolvers := c.combineResolvers()
-	if len(resolvers) == 0 {
-		return nil
-	}
 
 	inserted := []*Path{}
 	for _, path := range c.Path {
+		positionals, err := c.resolvePositionals(path, resolvers)
+		if err != nil {
+			return err
+		}
+		inserted = append(inserted, positionals...)
 		for _, flag := range path.Flags {
-			// Flag has already been set on the command-line.
-			if _, ok := c.values[flag.Value]; ok {
-				continue
-			}
-
-			// Pick the last resolved value.
-			var (
-				selected any
-				origin   Origin
-				detailed bool
-			)
-			for _, resolver := range resolvers {
-				s, o, d, err := resolveWithOrigin(resolver, c, path, flag)
-				if err != nil {
-					return fmt.Errorf("%s: %w", flag.ShortSummary(), err)
-				}
-				if s == nil {
-					continue
-				}
-				selected, origin, detailed = s, o, d
-			}
-
-			if selected == nil {
-				continue
-			}
-
-			scan := Scan().PushTyped(selected, FlagValueToken)
-			delete(c.values, flag.Value)
-			delete(c.pending, flag.Value)
-			err := flag.Parse(scan, c.getValue(flag.Value))
+			resolved, err := c.resolveValue(flag.Value, resolvers, func(resolver Resolver) (any, Origin, bool, error) {
+				return resolveWithOrigin(resolver, c, path, flag)
+			})
 			if err != nil {
-				// Only resolvers that describe their source add to the
-				// message, so errors from other resolvers are unchanged.
-				if detailed {
-					return fmt.Errorf("%w (from %s)", err, origin)
-				}
 				return err
 			}
-			c.addPending(flag.Value, origin)
+			if !resolved {
+				continue
+			}
 			inserted = append(inserted, &Path{
 				Flag:      flag,
 				Resolved:  true,
@@ -822,10 +792,72 @@ func (c *Context) Resolve() error {
 	return nil
 }
 
-// Combine application-level resolvers and context resolvers.
+func (c *Context) resolvePositionals(path *Path, resolvers []Resolver) ([]*Path, error) {
+	node := path.Node()
+	if node == nil {
+		return nil, nil
+	}
+	inserted := []*Path{}
+	for _, value := range node.Positional {
+		resolved, err := c.resolveValue(value, resolvers, func(resolver Resolver) (any, Origin, bool, error) {
+			return resolvePositionalWithOrigin(resolver, c, path, value)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !resolved {
+			continue
+		}
+		inserted = append(inserted, &Path{
+			Parent:     node,
+			Positional: value,
+			Resolved:   true,
+			remainder:  c.scan.PeekAll(),
+		})
+	}
+	return inserted, nil
+}
+
+// resolveValue parses the last non-nil value from resolvers into value, unless
+// the command line already set it, and records its origin.
+func (c *Context) resolveValue(value *Value, resolvers []Resolver, resolve func(Resolver) (any, Origin, bool, error)) (bool, error) {
+	if _, ok := c.values[value]; ok {
+		return false, nil
+	}
+
+	var (
+		selected any
+		origin   Origin
+		detailed bool
+	)
+	for _, resolver := range resolvers {
+		s, o, d, err := resolve(resolver)
+		if err != nil {
+			return false, fmt.Errorf("%s: %w", value.ShortSummary(), err)
+		}
+		if s != nil {
+			selected, origin, detailed = s, o, d
+		}
+	}
+	if selected == nil {
+		return false, nil
+	}
+
+	if err := value.parseResolved(selected, c.getValue(value)); err != nil {
+		// Only resolvers that describe their source add to the message, so
+		// errors from other resolvers are unchanged.
+		if detailed {
+			return false, fmt.Errorf("%w (from %s)", err, origin)
+		}
+		return false, err
+	}
+	c.addPending(value, origin)
+	return true, nil
+}
+
+// Combine application and context resolvers.
 func (c *Context) combineResolvers() []Resolver {
-	resolvers := []Resolver{}
-	resolvers = append(resolvers, c.Kong.resolvers...)
+	resolvers := append([]Resolver(nil), c.Kong.resolvers...)
 	resolvers = append(resolvers, c.resolvers...)
 	return resolvers
 }
@@ -862,6 +894,11 @@ func (c *Context) ApplyDefaults() error {
 		default:
 		}
 		if value == nil {
+			return next(nil)
+		}
+		if resolved, ok := c.values[value]; ok && reflectValueIsZero(value.Target) {
+			value.Apply(resolved)
+			c.setOrigin(value, c.pending[value]...)
 			return next(nil)
 		}
 		origin, err := value.applyDefault()
@@ -1228,12 +1265,6 @@ func checkMissingPositionals(positional int, values []*Value) error {
 	missing := []string{}
 	for ; positional < len(values); positional++ {
 		arg := values[positional]
-		// TODO(aat): Fix hardcoding of these env checks all over the place :\
-		if len(arg.Tag.Envs) != 0 {
-			if atLeastOneEnvSet(arg.Tag.Envs) {
-				continue
-			}
-		}
 		missing = append(missing, "<"+arg.Name+">")
 	}
 	if len(missing) == 0 {
@@ -1402,13 +1433,4 @@ func getValidators(v reflect.Value) (validators []extendedValidatable) {
 		}
 	})
 	return
-}
-
-func atLeastOneEnvSet(envs []string) bool {
-	for _, env := range envs {
-		if _, ok := os.LookupEnv(env); ok {
-			return true
-		}
-	}
-	return false
 }

@@ -57,6 +57,20 @@ func resolveWithOrigin(resolver Resolver, context *Context, parent *Path, flag *
 	return value, origin, true, err
 }
 
+// resolvePositionalWithOrigin resolves positional through resolver if it is a
+// PositionalResolver, and otherwise returns nil.
+func resolvePositionalWithOrigin(resolver Resolver, context *Context, parent *Path, positional *Positional) (value any, origin Origin, detailed bool, err error) {
+	positionalResolver, ok := resolver.(PositionalResolver)
+	if !ok {
+		return nil, Origin{}, false, nil
+	}
+	value, origin, err = positionalResolver.ResolvePositional(context, parent, positional)
+	if origin.Source == "" {
+		origin.Source = "resolver"
+	}
+	return value, origin, true, err
+}
+
 // Origin returns where the effective value of value came from in this parse,
 // or the zero Origin if no source supplied it.
 //

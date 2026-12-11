@@ -32,3 +32,20 @@ func TestApplyDefaults(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyDefaultsWithEnvars(t *testing.T) {
+	type CLI struct {
+		Flag string `env:"KONG_DEFAULT_FLAG" default:"fallback"`
+		Arg  string `arg:"" optional:"" env:"KONG_DEFAULT_ARG"`
+	}
+	t.Setenv("KONG_DEFAULT_FLAG", "from-env")
+	t.Setenv("KONG_DEFAULT_ARG", "from-arg-env")
+
+	var empty CLI
+	assert.NoError(t, ApplyDefaults(&empty))
+	assert.Equal(t, CLI{Flag: "from-env", Arg: "from-arg-env"}, empty)
+
+	prefilled := CLI{Flag: "explicit", Arg: "explicit-arg"}
+	assert.NoError(t, ApplyDefaults(&prefilled))
+	assert.Equal(t, CLI{Flag: "explicit", Arg: "explicit-arg"}, prefilled)
+}

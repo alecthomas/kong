@@ -732,7 +732,9 @@ kong.Parse(&cli, kong.Configuration(kong.JSON, "/etc/myapp.json", "~/.myapp.json
 
 ### `Resolver(...)` - support for default values from external sources
 
-Resolvers are Kong's extension point for providing default values from external sources. As an example, support for environment variables via the `env` tag is provided by a resolver. There's also a builtin resolver for JSON configuration files.
+Resolvers are Kong's extension point for providing default values from external sources. Support for environment variables via the `env` tag is provided by a resolver registered by default. `ClearResolvers()` removes it along with any other registered resolvers; use `Resolvers(EnvResolver())` to restore it. There's also a builtin resolver for JSON configuration files.
+
+Resolvers can also supply omitted positional arguments by implementing `PositionalResolver`, which reports each value's `Origin`. The built-in environment and JSON resolvers support this.
 
 Example resolvers can be found in [resolver.go](https://github.com/alecthomas/kong/blob/master/resolver.go).
 

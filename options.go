@@ -405,7 +405,7 @@ func ShortUsageOnError() Option {
 	})
 }
 
-// ClearResolvers clears all existing resolvers.
+// ClearResolvers clears all resolvers, including the default environment resolver.
 func ClearResolvers() Option {
 	return OptionFunc(func(k *Kong) error {
 		k.resolvers = nil
@@ -413,7 +413,7 @@ func ClearResolvers() Option {
 	})
 }
 
-// Resolvers registers flag resolvers.
+// Resolvers registers resolvers for flags and, when supported, positional arguments.
 func Resolvers(resolvers ...Resolver) Option {
 	return OptionFunc(func(k *Kong) error {
 		k.resolvers = append(k.resolvers, resolvers...)
