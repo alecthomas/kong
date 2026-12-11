@@ -283,8 +283,14 @@ func hydrateTag(t *Tag, typ reflect.Type) error { //nolint: gocyclo
 	}
 	t.Hidden = t.Has("hidden")
 	t.Format = t.Get("format")
-	t.Sep, _ = t.GetSep("sep", ',')
-	t.MapSep, _ = t.GetSep("mapsep", ';')
+	t.Sep, err = t.GetSep("sep", ',')
+	if err != nil {
+		return fmt.Errorf("invalid sep tag %q: %s", t.Get("sep"), err)
+	}
+	t.MapSep, err = t.GetSep("mapsep", ';')
+	if err != nil {
+		return fmt.Errorf("invalid mapsep tag %q: %s", t.Get("mapsep"), err)
+	}
 	t.Group = t.Get("group")
 	for _, xor := range t.GetAll("xor") {
 		t.Xor = append(t.Xor, strings.FieldsFunc(xor, tagSplitFn)...)

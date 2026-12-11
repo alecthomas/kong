@@ -272,3 +272,17 @@ func TestInvalidRuneErrors(t *testing.T) {
 	_, err := kong.New(&cli)
 	assert.EqualError(t, err, "<anonymous struct>.Flag: invalid short flag name \"invalid\": invalid rune")
 }
+
+func TestInvalidSepErrors(t *testing.T) {
+	cli := struct {
+		Flag []string `sep:"ab"`
+	}{}
+	_, err := kong.New(&cli)
+	assert.EqualError(t, err, `<anonymous struct>.Flag: invalid sep tag "ab": sep:"ab" is more than a single rune`)
+
+	cli2 := struct {
+		Flag map[string]string `mapsep:"ab"`
+	}{}
+	_, err = kong.New(&cli2)
+	assert.EqualError(t, err, `<anonymous struct>.Flag: invalid mapsep tag "ab": mapsep:"ab" is more than a single rune`)
+}
