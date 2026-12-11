@@ -417,7 +417,7 @@ func buildGroupForKey(k *Kong, key string) *Group {
 }
 
 func checkDuplicateNames(node *Node, v reflect.Value) error {
-	seenNames := make(map[string]struct{})
+	seenNames := make(map[string]NodeType)
 	for _, node := range node.Children {
 		if _, ok := seenNames[node.Name]; ok {
 			name := v.Type().Name()
@@ -427,7 +427,24 @@ func checkDuplicateNames(node *Node, v reflect.Value) error {
 			return fmt.Errorf("duplicate command name %q in command %q", node.Name, name)
 		}
 
-		seenNames[node.Name] = struct{}{}
+		seenNames[node.Name] = node.Type
+	}
+
+	seenAliases := map[string]string{}
+	for _, child := range node.Children {
+		if child.Type != CommandNode {
+			continue
+		}
+		for _, alias := range child.Aliases {
+			// The parser gives canonical command names precedence over aliases.
+			if typ, ok := seenNames[alias]; ok && typ == CommandNode {
+				continue
+			}
+			if previous, ok := seenAliases[alias]; ok && previous != child.Name {
+				return fmt.Errorf("duplicate command alias %q for %q and %q", alias, previous, child.Name)
+			}
+			seenAliases[alias] = child.Name
+		}
 	}
 
 	return nil
