@@ -94,6 +94,11 @@ type Context struct {
 	resolvers     []Resolver // Extra context-specific resolvers.
 	scan          *Scanner
 	lastWinsPeers map[*Flag][]*Flag // Other members of each flag's lastwins group.
+
+	// Resolvers appended by BeforeResolve hooks are beyond this boundary and
+	// first run during Resolve, even if they implement EarlyResolver.
+	resetResolverCount int
+	earlyValues        map[*Value]resolverResult
 }
 
 // Trace path of "args" through the grammar tree.
@@ -435,11 +440,12 @@ func (c *Context) FlagValue(flag *Flag) any {
 	return flag.DefaultValue.Interface()
 }
 
-// Reset recursively resets values to defaults (as specified in the grammar) or the zero value.
+// Reset initializes values to their defaults or zero values, then applies
+// initial values from early resolvers.
 func (c *Context) Reset() error {
 	selected := c.selectedValues()
 	c.resetErrors = map[*Value]error{}
-	return Visit(c.Model.Node, func(node Visitable, next Next) error {
+	if err := Visit(c.Model.Node, func(node Visitable, next Next) error {
 		value, ok := node.(*Value)
 		if !ok {
 			return next(nil)
@@ -459,7 +465,10 @@ func (c *Context) Reset() error {
 			err = nil
 		}
 		return next(err)
-	})
+	}); err != nil {
+		return err
+	}
+	return c.resolveEarly()
 }
 
 // selectedValues returns the set of values attached to nodes on the traced
@@ -754,34 +763,111 @@ func (c *Context) maybeSelectDefault(flags []*Flag, node *Node) error {
 	return nil
 }
 
+type resolverResult struct {
+	index     int
+	raw       any
+	origin    Origin
+	detailed  bool
+	lookupErr error
+	decodeErr error
+}
+
+func (r resolverResult) applied() bool {
+	return r.raw != nil && r.lookupErr == nil && r.decodeErr == nil
+}
+
+func (r resolverResult) decode(value *Value, target reflect.Value) error {
+	err := value.parseResolved(r.raw, target)
+	if err != nil && r.detailed {
+		return fmt.Errorf("%w (from %s)", err, r.origin)
+	}
+	return err
+}
+
+func (c *Context) lookupResolver(resolver Resolver, index int, path *Path, value *Value) resolverResult {
+	result := resolverResult{index: index}
+	if value.Flag != nil {
+		result.raw, result.origin, result.detailed, result.lookupErr = resolveWithOrigin(resolver, c, path, value.Flag)
+	} else {
+		result.raw, result.origin, result.detailed, result.lookupErr = resolvePositionalWithOrigin(resolver, c, path, value)
+	}
+	return result
+}
+
+func (c *Context) runsDuringReset(index int, resolver Resolver) bool {
+	early, ok := resolver.(EarlyResolver)
+	return index < c.resetResolverCount && ok && early.ResolveDuringReset()
+}
+
+func (c *Context) resolveEarly() error {
+	resolvers := c.combineResolvers()
+	c.resetResolverCount = len(resolvers)
+	c.earlyValues = nil
+	for index, resolver := range resolvers {
+		if c.runsDuringReset(index, resolver) {
+			c.earlyValues = map[*Value]resolverResult{}
+			break
+		}
+	}
+	if c.earlyValues == nil {
+		return nil
+	}
+
+	return c.visitResolvableValues(func(path *Path, value *Value) error {
+		var selected resolverResult
+		for index, resolver := range resolvers {
+			if !c.runsDuringReset(index, resolver) {
+				continue
+			}
+			result := c.lookupResolver(resolver, index, path, value)
+			if result.lookupErr != nil {
+				c.earlyValues[value] = result
+				return nil
+			}
+			if result.raw != nil {
+				selected = result
+			}
+		}
+		if selected.raw == nil {
+			return nil
+		}
+
+		// Initial values are visible to hooks through the grammar fields.
+		// Keep the argv values separate so they still win in Resolve and Apply.
+		target := newDecodeTarget(value.Target.Type())
+		wasSet := value.Set
+		value.Set = false
+		selected.decodeErr = selected.decode(value, target)
+		c.earlyValues[value] = selected
+		if selected.decodeErr != nil {
+			value.Set = wasSet
+			return nil
+		}
+		value.Apply(target)
+		c.setOrigin(value, selected.origin)
+		return nil
+	})
+}
+
 // Resolve walks the traced path, applying resolvers to unset flags and
 // positional resolvers to omitted positionals.
 func (c *Context) Resolve() error {
 	resolvers := c.combineResolvers()
-
 	inserted := []*Path{}
-	for _, path := range c.Path {
-		positionals, err := c.resolvePositionals(path, resolvers)
-		if err != nil {
+	if err := c.visitResolvableValues(func(path *Path, value *Value) error {
+		resolved, err := c.resolveValue(value, path, resolvers)
+		if err != nil || !resolved {
 			return err
 		}
-		inserted = append(inserted, positionals...)
-		for _, flag := range path.Flags {
-			resolved, err := c.resolveValue(flag.Value, resolvers, func(resolver Resolver) (any, Origin, bool, error) {
-				return resolveWithOrigin(resolver, c, path, flag)
-			})
-			if err != nil {
-				return err
-			}
-			if !resolved {
-				continue
-			}
-			inserted = append(inserted, &Path{
-				Flag:      flag,
-				Resolved:  true,
-				remainder: c.scan.PeekAll(),
-			})
+		entry := &Path{Flag: value.Flag, Resolved: true, remainder: c.scan.PeekAll()}
+		if value.Flag == nil {
+			entry.Parent = path.Node()
+			entry.Positional = value
 		}
+		inserted = append(inserted, entry)
+		return nil
+	}); err != nil {
+		return err
 	}
 	c.Path = append(c.Path, inserted...)
 	for value, err := range c.resetErrors {
@@ -792,66 +878,66 @@ func (c *Context) Resolve() error {
 	return nil
 }
 
-func (c *Context) resolvePositionals(path *Path, resolvers []Resolver) ([]*Path, error) {
-	node := path.Node()
-	if node == nil {
-		return nil, nil
-	}
-	inserted := []*Path{}
-	for _, value := range node.Positional {
-		resolved, err := c.resolveValue(value, resolvers, func(resolver Resolver) (any, Origin, bool, error) {
-			return resolvePositionalWithOrigin(resolver, c, path, value)
-		})
-		if err != nil {
-			return nil, err
+func (c *Context) visitResolvableValues(visit func(*Path, *Value) error) error {
+	for _, path := range c.Path {
+		if node := path.Node(); node != nil {
+			for _, value := range node.Positional {
+				if err := visit(path, value); err != nil {
+					return err
+				}
+			}
 		}
-		if !resolved {
-			continue
+		for _, flag := range path.Flags {
+			if err := visit(path, flag.Value); err != nil {
+				return err
+			}
 		}
-		inserted = append(inserted, &Path{
-			Parent:     node,
-			Positional: value,
-			Resolved:   true,
-			remainder:  c.scan.PeekAll(),
-		})
 	}
-	return inserted, nil
+	return nil
 }
 
 // resolveValue parses the last non-nil value from resolvers into value, unless
 // the command line already set it, and records its origin.
-func (c *Context) resolveValue(value *Value, resolvers []Resolver, resolve func(Resolver) (any, Origin, bool, error)) (bool, error) {
+func (c *Context) resolveValue(value *Value, path *Path, resolvers []Resolver) (bool, error) {
 	if _, ok := c.values[value]; ok {
 		return false, nil
 	}
 
-	var (
-		selected any
-		origin   Origin
-		detailed bool
-	)
-	for _, resolver := range resolvers {
-		s, o, d, err := resolve(resolver)
-		if err != nil {
-			return false, fmt.Errorf("%s: %w", value.ShortSummary(), err)
+	initial := c.earlyValues[value]
+	var selected resolverResult
+	for index, resolver := range resolvers {
+		result := initial
+		if !c.runsDuringReset(index, resolver) {
+			result = c.lookupResolver(resolver, index, path, value)
+		} else if index != initial.index {
+			continue
 		}
-		if s != nil {
-			selected, origin, detailed = s, o, d
+		if result.lookupErr != nil {
+			return false, fmt.Errorf("%s: %w", value.ShortSummary(), result.lookupErr)
+		}
+		if result.raw != nil {
+			selected = result
 		}
 	}
-	if selected == nil {
+	if selected.raw == nil {
 		return false, nil
 	}
 
-	if err := value.parseResolved(selected, c.getValue(value)); err != nil {
-		// Only resolvers that describe their source add to the message, so
-		// errors from other resolvers are unchanged.
-		if detailed {
-			return false, fmt.Errorf("%w (from %s)", err, origin)
+	if c.runsDuringReset(selected.index, resolvers[selected.index]) {
+		if selected.decodeErr != nil {
+			return false, selected.decodeErr
 		}
-		return false, err
+		// The hook may have updated the initial value in the grammar field.
+		c.values[value] = value.Target
+	} else {
+		if initial.applied() {
+			value.Set = false
+		}
+		if err := selected.decode(value, c.getValue(value)); err != nil {
+			return false, err
+		}
 	}
-	c.addPending(value, origin)
+	c.addPending(value, selected.origin)
 	return true, nil
 }
 
@@ -865,19 +951,23 @@ func (c *Context) combineResolvers() []Resolver {
 func (c *Context) getValue(value *Value) reflect.Value {
 	v, ok := c.values[value]
 	if !ok {
-		v = reflect.New(value.Target.Type()).Elem()
-		switch v.Kind() {
-		case reflect.Ptr:
-			v.Set(reflect.New(v.Type().Elem()))
-		case reflect.Slice:
-			v.Set(reflect.MakeSlice(v.Type(), 0, 0))
-		case reflect.Map:
-			v.Set(reflect.MakeMap(v.Type()))
-		default:
-		}
+		v = newDecodeTarget(value.Target.Type())
 		c.values[value] = v
 	}
 	return v
+}
+
+func newDecodeTarget(typ reflect.Type) reflect.Value {
+	value := reflect.New(typ).Elem()
+	switch typ.Kind() {
+	case reflect.Ptr:
+		value.Set(reflect.New(typ.Elem()))
+	case reflect.Slice:
+		value.Set(reflect.MakeSlice(typ, 0, 0))
+	case reflect.Map:
+		value.Set(reflect.MakeMap(typ))
+	}
+	return value
 }
 
 // ApplyDefaults if they are not already set.

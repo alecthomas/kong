@@ -23,6 +23,17 @@ type Resolver interface {
 	Resolve(context *Context, parent *Path, flag *Flag) (any, error)
 }
 
+// EarlyResolver can supply initial values before BeforeResolve hooks run.
+// Registration order still determines final precedence.
+type EarlyResolver interface {
+	Resolver
+
+	// ResolveDuringReset reports whether Kong can call this resolver during
+	// Context.Reset, without state established by BeforeResolve hooks.
+	// Its result must remain stable for the duration of a parse.
+	ResolveDuringReset() bool
+}
+
 // PositionalResolver optionally resolves positional arguments as well as flags.
 //
 // Returning nil leaves the positional unset; the last non-nil result wins. The
@@ -220,6 +231,7 @@ func snakeCase(name string) string {
 type envarResolver struct{}
 
 var (
+	_ EarlyResolver      = envarResolver{}
 	_ OriginResolver     = envarResolver{}
 	_ PositionalResolver = envarResolver{}
 )
@@ -227,6 +239,8 @@ var (
 // EnvResolver resolves values from the first set environment variable in each
 // env tag, reporting the source "env" and the variable name.
 func EnvResolver() Resolver { return envarResolver{} }
+
+func (envarResolver) ResolveDuringReset() bool { return true }
 
 func (envarResolver) Validate(*Application) error { return nil }
 

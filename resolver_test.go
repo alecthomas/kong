@@ -267,21 +267,101 @@ func TestClearResolversDisablesEnvars(t *testing.T) {
 	})
 }
 
-func TestEnvarResolverRunsAfterBeforeResolve(t *testing.T) {
-	var cli struct {
+func TestBeforeResolveSeesEnvironment(t *testing.T) {
+	type CLI struct {
 		Flag string `env:"KONG_PHASE_FLAG"`
+		Arg  string `arg:"" optional:"" env:"KONG_PHASE_ARG"`
 	}
-	var before string
-	parser := newEnvParser(t, &cli, envMap{"KONG_PHASE_FLAG": "from-env"},
+	var cli, before CLI
+	parser := newEnvParser(t, &cli, envMap{
+		"KONG_PHASE_FLAG": "from-env",
+		"KONG_PHASE_ARG":  "arg-from-env",
+	},
 		kong.WithBeforeResolve(func() error {
-			before = cli.Flag
+			before = cli
 			return nil
 		}))
 
 	_, err := parser.Parse(nil)
 	assert.NoError(t, err)
-	assert.Equal(t, "", before)
-	assert.Equal(t, "from-env", cli.Flag)
+	assert.Equal(t, CLI{Flag: "from-env", Arg: "arg-from-env"}, before)
+	assert.Equal(t, before, cli)
+}
+
+type earlyResolverFunc struct{ kong.ResolverFunc }
+
+func (earlyResolverFunc) ResolveDuringReset() bool { return true }
+
+func TestEarlyResolverPrecedence(t *testing.T) {
+	tests := []struct {
+		name         string
+		earlyLast    bool
+		lateFromHook bool
+		args         []string
+		want         string
+		decoded      []string
+	}{
+		{name: "EarlyWins", earlyLast: true, want: "early", decoded: []string{"early"}},
+		{name: "LateWins", want: "late", decoded: []string{"early", "late"}},
+		{name: "EarlyResolverAddedByHookRunsLate", lateFromHook: true, want: "late", decoded: []string{"early", "late"}},
+		{name: "ArgvWins", args: []string{"--value=argv"}, want: "argv", decoded: []string{"argv", "early"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var cli struct {
+				Value string `type:"track"`
+			}
+			var before string
+			var decoded []string
+			earlyCalls := 0
+			early := earlyResolverFunc{func(_ *kong.Context, _ *kong.Path, flag *kong.Flag) (any, error) {
+				if flag.Name != "value" {
+					return nil, nil
+				}
+				earlyCalls++
+				return "early", nil
+			}}
+			late := kong.ResolverFunc(func(_ *kong.Context, _ *kong.Path, flag *kong.Flag) (any, error) {
+				if flag.Name != "value" {
+					return nil, nil
+				}
+				assert.Equal(t, "early", before)
+				return "late", nil
+			})
+			resolvers := []kong.Resolver{early, late}
+			if test.earlyLast {
+				resolvers = []kong.Resolver{late, early}
+			}
+			if test.lateFromHook {
+				resolvers = []kong.Resolver{early}
+			}
+			parser := mustNew(t, &cli, kong.ClearResolvers(), kong.Resolvers(resolvers...),
+				kong.WithBeforeResolve(func(ctx *kong.Context) error {
+					before = cli.Value
+					if test.lateFromHook {
+						ctx.AddResolver(earlyResolverFunc{late})
+					}
+					return nil
+				}),
+				kong.NamedMapper("track", kong.MapperFunc(func(ctx *kong.DecodeContext, target reflect.Value) error {
+					var value string
+					if err := ctx.Scan.PopValueInto("string", &value); err != nil {
+						return err
+					}
+					decoded = append(decoded, value)
+					target.SetString(value)
+					return nil
+				})),
+			)
+
+			_, err := parser.Parse(test.args)
+			assert.NoError(t, err)
+			assert.Equal(t, "early", before)
+			assert.Equal(t, test.want, cli.Value)
+			assert.Equal(t, test.decoded, decoded)
+			assert.Equal(t, 1, earlyCalls)
+		})
+	}
 }
 
 func TestEnvarResolverOverridesInvalidDefault(t *testing.T) {
@@ -306,6 +386,12 @@ func TestEnvarResolverReportsDecodeError(t *testing.T) {
 	_, err := parser.Parse(nil)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "(from env: KONG_BAD_COUNT)")
+
+	config := writeConfig(t, `{"count": 42}`)
+	parser = mustNew(t, &cli, kong.Configuration(kong.JSON, config))
+	_, err = parser.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, 42, cli.Count)
 
 	var positional struct {
 		Count int `arg:"" env:"KONG_BAD_COUNT"`

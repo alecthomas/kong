@@ -315,7 +315,7 @@ will be called as Kong resets, resolves, validates, and assigns values to the no
 | Hook            | Description                                                                                                 |
 | --------------- | ----------------------------------------------------------------------------------------------------------- |
 | `BeforeReset`   | Invoked before values are reset to their defaults (as defined by the grammar) or to zero values             |
-| `BeforeResolve` | Invoked before resolvers are applied to a node                                                              |
+| `BeforeResolve` | Invoked after defaults and early resolver values are applied, before the remaining resolvers run              |
 | `BeforeApply`   | Invoked before the traced command line arguments are applied to the grammar                                 |
 | `AfterApply`    | Invoked after command line arguments are applied to the grammar **and validated**                           |
 | `AfterRun`      | Invoked after `Run()` returns. Will not be called if `os.Exit()` is manually called.                        |
@@ -733,6 +733,8 @@ kong.Parse(&cli, kong.Configuration(kong.JSON, "/etc/myapp.json", "~/.myapp.json
 ### `Resolver(...)` - support for default values from external sources
 
 Resolvers are Kong's extension point for providing default values from external sources. Support for environment variables via the `env` tag is provided by a resolver registered by default. `ClearResolvers()` removes it along with any other registered resolvers; use `Resolvers(EnvResolver())` to restore it. There's also a builtin resolver for JSON configuration files.
+
+Resolvers that implement `EarlyResolver` and return true from `ResolveDuringReset()` supply initial values visible to `BeforeResolve` hooks. The environment resolver does this by default. All resolvers still compete in registration order, with the last supplied value winning unless the command line supplied one.
 
 Resolvers can also supply omitted positional arguments by implementing `PositionalResolver`, which reports each value's `Origin`. The built-in environment and JSON resolvers support this.
 

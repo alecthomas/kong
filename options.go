@@ -135,7 +135,8 @@ func WithBeforeReset(fn any) Option {
 	return withHook("BeforeReset", fn)
 }
 
-// WithBeforeResolve registers a hook to run before resolvers are applied.
+// WithBeforeResolve registers a hook to run after initial values are set and
+// before the remaining resolvers are applied.
 func WithBeforeResolve(fn any) Option {
 	return withHook("BeforeResolve", fn)
 }
