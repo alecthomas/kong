@@ -985,3 +985,72 @@ Flags:
 	t.Log(w.String())
 	assert.Equal(t, expected, w.String())
 }
+
+func TestWithHelpCommands(t *testing.T) {
+	type grammar struct {
+		Foo struct {
+			Bar struct {
+				Input string `arg:""`
+			} `cmd:""`
+		} `cmd:""`
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		var w bytes.Buffer
+		app := mustNew(t, &grammar{}, kong.Name("app"), kong.Writers(&w, &w),
+			kong.WithHelpCommands(), kong.Exit(func(code int) {
+				assert.Equal(t, 0, code)
+				panic(true)
+			}))
+		panicsTrue(t, func() { _, _ = app.Parse(args) })
+		return w.String()
+	}
+	assert.Equal(t, run("--help"), run("help"))
+	want := run("foo", "bar", "--help")
+	assert.Equal(t, want, run("help", "foo", "bar"))
+	assert.Equal(t, want, run("foo", "help", "bar"))
+	assert.Equal(t, want, run("foo", "bar", "help"))
+}
+
+func TestWithHelpCommandsDoesNotRewriteValues(t *testing.T) {
+	var cli struct {
+		Name  string
+		Input string `arg:""`
+	}
+	app := mustNew(t, &cli, kong.WithHelpCommands())
+	_, err := app.Parse([]string{"--name", "help", "--", "help"})
+	assert.NoError(t, err)
+	assert.Equal(t, "help", cli.Name)
+	assert.Equal(t, "help", cli.Input)
+
+	app = mustNew(t, &cli)
+	_, err = app.Parse([]string{"help"})
+	assert.NoError(t, err)
+	assert.Equal(t, "help", cli.Input)
+
+	app = mustNew(t, &cli, kong.WithHelpCommands(), kong.NoDefaultHelp())
+	_, err = app.Parse([]string{"help"})
+	assert.NoError(t, err)
+	assert.Equal(t, "help", cli.Input)
+}
+
+func TestWithHelpCommandsKeepsApplicationCommands(t *testing.T) {
+	var cli struct {
+		Help  struct{} `cmd:""`
+		Other struct {
+			Manual struct{} `cmd:"" aliases:"help"`
+		} `cmd:""`
+	}
+	app := mustNew(t, &cli, kong.WithHelpCommands())
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"help"}, "help"},
+		{[]string{"other", "help"}, "other manual"},
+	} {
+		ctx, err := app.Parse(tc.args)
+		assert.NoError(t, err)
+		assert.Equal(t, tc.want, ctx.Command())
+	}
+}

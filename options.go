@@ -118,6 +118,17 @@ func NoDefaultHelp() Option {
 	})
 }
 
+// WithHelpCommands treats the word "help" like --help wherever Kong would
+// interpret it as an argument. Real commands and aliases named "help" take
+// precedence. Flag values and arguments after -- are not affected.
+// This option has no effect if the built-in help flags are disabled.
+func WithHelpCommands() Option {
+	return OptionFunc(func(k *Kong) error {
+		k.helpCommands = true
+		return nil
+	})
+}
+
 // PostBuild provides read/write access to kong.Kong after initial construction of the model is complete but before
 // parsing occurs.
 //
