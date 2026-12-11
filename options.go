@@ -461,7 +461,12 @@ func Configuration(loader ConfigurationLoader, paths ...string) Option {
 	return OptionFunc(func(k *Kong) error {
 		k.loader = loader
 		for _, path := range paths {
-			f, err := os.Open(ExpandPath(path))
+			expanded, err := k.expandConfigPath(path)
+			if err != nil {
+				// A path with an undefined variable is skipped, like a missing file.
+				continue
+			}
+			f, err := os.Open(expanded)
 			if err != nil {
 				if os.IsNotExist(err) || os.IsPermission(err) {
 					continue
