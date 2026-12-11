@@ -381,11 +381,17 @@ func (v *Value) Apply(value reflect.Value) {
 
 // ApplyDefault value to field if it is not already set.
 func (v *Value) ApplyDefault() error {
+	_, err := v.applyDefault()
+	return err
+}
+
+// applyDefault is ApplyDefault, also returning the origin of the resulting value.
+func (v *Value) applyDefault() (Origin, error) {
 	if reflectValueIsZero(v.Target) {
-		return v.Reset()
+		return v.reset()
 	}
 	v.Set = true
-	return nil
+	return Origin{Source: existingSource}, nil
 }
 
 // Reset this value to its default, either the zero value or the parsed result of its envar,
@@ -393,24 +399,29 @@ func (v *Value) ApplyDefault() error {
 //
 // Does not include resolvers.
 func (v *Value) Reset() error {
+	_, err := v.reset()
+	return err
+}
+
+// reset is Reset, also returning the origin of the resulting value.
+func (v *Value) reset() (Origin, error) {
 	v.Target.Set(reflect.Zero(v.Target.Type()))
-	if len(v.Tag.Envs) != 0 {
-		for _, env := range v.Tag.Envs {
-			envar, ok := os.LookupEnv(env)
-			// Parse the first non-empty ENV in the list
-			if ok {
-				err := v.Parse(ScanFromTokens(Token{Type: FlagValueToken, Value: envar}), v.Target)
-				if err != nil {
-					return fmt.Errorf("%s (from envar %s=%q)", err, env, envar)
-				}
-				return nil
+	for _, env := range v.Tag.Envs {
+		envar, ok := os.LookupEnv(env)
+		// Parse the first set ENV in the list, even if it is empty.
+		if ok {
+			origin := Origin{Source: "env", Location: env}
+			err := v.Parse(ScanFromTokens(Token{Type: FlagValueToken, Value: envar}), v.Target)
+			if err != nil {
+				return origin, fmt.Errorf("%s (from envar %s=%q)", err, env, envar)
 			}
+			return origin, nil
 		}
 	}
 	if v.HasDefault {
-		return v.Parse(ScanFromTokens(Token{Type: FlagValueToken, Value: v.Default}), v.Target)
+		return Origin{Source: "default"}, v.Parse(ScanFromTokens(Token{Type: FlagValueToken, Value: v.Default}), v.Target)
 	}
-	return nil
+	return Origin{}, nil
 }
 
 func (*Value) node() {}

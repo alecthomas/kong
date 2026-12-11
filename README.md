@@ -736,6 +736,14 @@ Resolvers are Kong's extension point for providing default values from external 
 
 Example resolvers can be found in [resolver.go](https://github.com/alecthomas/kong/blob/master/resolver.go).
 
+A resolver may also implement `OriginResolver` to report where each value came from, as a source name and a free-form location. Resolvers that don't implement it are reported with the source `resolver`.
+
+#### Finding where a value came from
+
+`Context.Origin(value)` returns where the value of a flag or positional argument came from, as a `Source` and a free-form `Location`. Kong reports the sources `command-line`, `env`, `default` and `existing`, and resolvers name their own. The zero `Origin` means the value was not set. For example, `ctx.Origin(flag.Value).String()` might return `command-line: -p at argument 2`, `env: APP_PORT` or `json: app.json:18:5 at key server.port`.
+
+For slices, maps and counters, `Context.Origins(value)` returns every contributing occurrence. Entries merged into a map are not attributed individually, and values written directly by hooks or other code are not detected.
+
 ### `*Mapper(...)` - customising how the command-line is mapped to Go values
 
 Command-line arguments are mapped to Go values via the Mapper interface:
