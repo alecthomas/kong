@@ -84,6 +84,7 @@ func New(grammar any, options ...Option) (*Kong, error) {
 		Exit:          os.Exit,
 		Stdout:        os.Stdout,
 		Stderr:        os.Stderr,
+		resolvers:     []Resolver{EnvResolver()},
 		registry:      NewRegistry().RegisterDefaults(),
 		vars:          Vars{},
 		bindings:      bindings{},
@@ -396,7 +397,7 @@ func (k *Kong) getMethods(value reflect.Value, name string) []reflect.Value {
 	)
 }
 
-// Call hook on any unset flags with default values or values supplied via env.
+// Call hooks for flags initialized outside the parse path.
 func (k *Kong) applyHookToDefaultFlags(ctx *Context, node *Node, name string) error {
 	if node == nil {
 		return nil
@@ -408,19 +409,17 @@ func (k *Kong) applyHookToDefaultFlags(ctx *Context, node *Node, name string) er
 		}
 		binds := k.bindings.clone().add(ctx).add(node.Vars().CloneWith(k.vars))
 		for _, flag := range node.Flags {
-			// Flags handled here are the ones that won't show up in ctx.Path:
-			// they got their value from the default tag or an env var, both of
-			// which Reset() applies straight to the target without touching the
-			// parse path. Anything actually parsed off argv or set by a resolver
-			// shows up in ctx.values and is covered by the main hook loop.
+			// Reset applies defaults and early resolver values to the target.
+			// Early values join the parse path only once the final source wins.
 			if ctx.values[flag.Value].IsValid() || !flag.Target.IsValid() {
 				continue
 			}
-			if !flag.HasDefault && !atLeastOneEnvSet(flag.Tag.Envs) {
+			initialized := name == "BeforeResolve" && ctx.earlyValues[flag.Value].applied()
+			if !flag.HasDefault && !initialized {
 				continue
 			}
 			for _, method := range getMethods(flag.Target, name) {
-				path := &Path{Flag: flag}
+				path := &Path{Flag: flag, Resolved: initialized}
 				if err := callFunction(method, binds.clone().add(path)); err != nil {
 					return next(err)
 				}

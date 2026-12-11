@@ -3,7 +3,6 @@ package kong
 import (
 	"fmt"
 	"math"
-	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -373,6 +372,16 @@ func (v *Value) Parse(scan *Scanner, target reflect.Value) (err error) {
 	return nil
 }
 
+// parseResolved stages Target so decoders writing through DecodeContext.Value.Target
+// update the value later applied to the grammar field.
+func (v *Value) parseResolved(raw any, target reflect.Value) error {
+	original := v.Target
+	v.Target = target
+	err := v.Parse(Scan().PushTyped(raw, FlagValueToken), target)
+	v.Target = original
+	return err
+}
+
 // Apply value to field.
 func (v *Value) Apply(value reflect.Value) {
 	v.Target.Set(value)
@@ -381,36 +390,34 @@ func (v *Value) Apply(value reflect.Value) {
 
 // ApplyDefault value to field if it is not already set.
 func (v *Value) ApplyDefault() error {
-	if reflectValueIsZero(v.Target) {
-		return v.Reset()
-	}
-	v.Set = true
-	return nil
+	_, err := v.applyDefault()
+	return err
 }
 
-// Reset this value to its default, either the zero value or the parsed result of its envar,
-// or its "default" tag.
+// applyDefault is ApplyDefault, also returning the origin of the resulting value.
+func (v *Value) applyDefault() (Origin, error) {
+	if reflectValueIsZero(v.Target) {
+		return v.reset()
+	}
+	v.Set = true
+	return Origin{Source: existingSource}, nil
+}
+
+// Reset this value to its default or the zero value.
 //
 // Does not include resolvers.
 func (v *Value) Reset() error {
+	_, err := v.reset()
+	return err
+}
+
+// reset is Reset, also returning the origin of the resulting value.
+func (v *Value) reset() (Origin, error) {
 	v.Target.Set(reflect.Zero(v.Target.Type()))
-	if len(v.Tag.Envs) != 0 {
-		for _, env := range v.Tag.Envs {
-			envar, ok := os.LookupEnv(env)
-			// Parse the first non-empty ENV in the list
-			if ok {
-				err := v.Parse(ScanFromTokens(Token{Type: FlagValueToken, Value: envar}), v.Target)
-				if err != nil {
-					return fmt.Errorf("%s (from envar %s=%q)", err, env, envar)
-				}
-				return nil
-			}
-		}
-	}
 	if v.HasDefault {
-		return v.Parse(ScanFromTokens(Token{Type: FlagValueToken, Value: v.Default}), v.Target)
+		return Origin{Source: "default"}, v.Parse(ScanFromTokens(Token{Type: FlagValueToken, Value: v.Default}), v.Target)
 	}
-	return nil
+	return Origin{}, nil
 }
 
 func (*Value) node() {}

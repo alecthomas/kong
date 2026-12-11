@@ -2535,10 +2535,12 @@ func TestPassthroughArgsAfterRecognizedShortFlag(t *testing.T) {
 		Args    []string `arg:"" optional:"" passthrough:""`
 	}
 	p := mustNew(t, &cli)
-	_, err := p.Parse([]string{"-v出力", "something"})
+	ctx, err := p.Parse([]string{"-v出力", "something"})
 	assert.NoError(t, err)
 	assert.True(t, cli.Verbose)
 	assert.Equal(t, []string{"-出力", "something"}, cli.Args)
+	assert.Equal(t, commandLine("-v at argument 1"), ctx.Origin(valueFor(t, p, &cli.Verbose)))
+	assert.Equal(t, []kong.Origin{commandLine("argument 1"), commandLine("argument 2")}, ctx.Origins(valueFor(t, p, &cli.Args)))
 }
 
 func TestPassthroughPartial(t *testing.T) {

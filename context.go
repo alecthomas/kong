@@ -3,7 +3,6 @@ package kong
 import (
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"sort"
 	"strconv"
@@ -88,11 +87,18 @@ type Context struct {
 	Error error
 
 	values        map[*Value]reflect.Value // Temporary values during tracing.
+	pending       map[*Value][]Origin      // Origins of the temporary values.
+	origins       map[*Value][]Origin      // Origins of the values written to targets.
 	resetErrors   map[*Value]error         // Default errors that a resolver may override.
 	bindings      bindings
 	resolvers     []Resolver // Extra context-specific resolvers.
 	scan          *Scanner
 	lastWinsPeers map[*Flag][]*Flag // Other members of each flag's lastwins group.
+
+	// Resolvers appended by BeforeResolve hooks are beyond this boundary and
+	// first run during Resolve, even if they implement EarlyResolver.
+	resetResolverCount int
+	earlyValues        map[*Value]resolverResult
 }
 
 // Trace path of "args" through the grammar tree.
@@ -102,7 +108,7 @@ type Context struct {
 // This just constructs a new trace. To fully apply the trace you must call Reset(), Resolve(),
 // Validate() and Apply().
 func Trace(k *Kong, args []string) (*Context, error) {
-	s := Scan(args...).AllowHyphenPrefixedParameters(k.allowHyphenated)
+	s := scanArgv(args...).AllowHyphenPrefixedParameters(k.allowHyphenated)
 	c := &Context{
 		Kong: k,
 		Args: args,
@@ -282,16 +288,15 @@ func (c *Context) Empty() bool {
 
 // Validate the current context.
 func (c *Context) Validate() error { //nolint: gocyclo
-	// Only check nodes on the selected command path: an envar shared with
-	// another command may hold a value that is invalid there.
+	// Only check defaults on the selected command path; other commands may
+	// have defaults that are invalid for the selected command.
 	for _, path := range c.Path {
 		node := path.Node()
 		if node == nil {
 			continue
 		}
 		for _, value := range node.Values() {
-			ok := atLeastOneEnvSet(value.Tag.Envs)
-			if value.Enum != "" && (!value.Required || value.HasDefault || (len(value.Tag.Envs) != 0 && ok)) {
+			if value.Enum != "" && (!value.Required || value.HasDefault) {
 				if err := checkEnum(value, value.Target); err != nil {
 					return err
 				}
@@ -435,30 +440,35 @@ func (c *Context) FlagValue(flag *Flag) any {
 	return flag.DefaultValue.Interface()
 }
 
-// Reset recursively resets values to defaults (as specified in the grammar) or the zero value.
+// Reset initializes values to their defaults or zero values, then applies
+// initial values from early resolvers.
 func (c *Context) Reset() error {
 	selected := c.selectedValues()
 	c.resetErrors = map[*Value]error{}
-	return Visit(c.Model.Node, func(node Visitable, next Next) error {
+	if err := Visit(c.Model.Node, func(node Visitable, next Next) error {
 		value, ok := node.(*Value)
 		if !ok {
 			return next(nil)
 		}
-		err := value.Reset()
+		origin, err := value.reset()
 		if err != nil && !selected[value] {
-			// An envar shared with a node outside the selected command path
-			// may not parse there; that must not fail this parse.
+			// Defaults on commands outside the selected path must not fail this parse.
 			value.Target.Set(reflect.Zero(value.Target.Type()))
+			origin = Origin{}
 			err = nil
 		}
-		if err != nil && len(c.combineResolvers()) != 0 {
+		c.setOrigin(value, origin)
+		if err != nil && (len(c.Kong.resolvers) != 0 || len(c.resolvers) != 0) {
 			// A resolver may supply a valid value after defaults are reset.
 			// Keep the error so Resolve can return it if no value overrides it.
 			c.resetErrors[value] = err
 			err = nil
 		}
 		return next(err)
-	})
+	}); err != nil {
+		return err
+	}
+	return c.resolveEarly()
 }
 
 // selectedValues returns the set of values attached to nodes on the traced
@@ -477,17 +487,40 @@ func (c *Context) selectedValues() map[*Value]bool {
 
 func (c *Context) endParsing() {
 	args := []string{}
+	indexes := []int{}
 	for {
-		token := c.scan.Pop()
+		token, arg := c.scan.popArg()
 		if token.Type == EOLToken {
 			break
 		}
 		args = append(args, token.String())
+		indexes = append(indexes, arg)
 	}
 	// Note: tokens must be pushed in reverse order.
-	for i := range args {
-		c.scan.PushTyped(args[len(args)-1-i], PositionalArgumentToken)
+	for i := len(args) - 1; i >= 0; i-- {
+		c.scan.pushArg(Token{Value: args[i], Type: PositionalArgumentToken}, indexes[i])
 	}
+}
+
+// replaceFront replaces the front token with tokens, which keep its original
+// argument index so that values parsed from them can be attributed to it.
+func (c *Context) replaceFront(tokens ...Token) {
+	_, arg := c.scan.popArg()
+	// Note: tokens must be pushed in reverse order.
+	for i := len(tokens) - 1; i >= 0; i-- {
+		c.scan.pushArg(tokens[i], arg)
+	}
+}
+
+// splitShortFlag splits "<short>[<tail>]" into a short flag token and an
+// optional tail token.
+func splitShortFlag(v string) []Token {
+	_, size := utf8.DecodeRuneInString(v)
+	tokens := []Token{{Value: v[:size], Type: ShortFlagToken}}
+	if tail := v[size:]; tail != "" {
+		tokens = append(tokens, Token{Value: tail, Type: ShortFlagTailToken})
+	}
+	return tokens
 }
 
 //nolint:maintidx
@@ -522,8 +555,7 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 				case v == "-":
 					fallthrough
 				default: //nolint
-					c.scan.Pop()
-					c.scan.PushTyped(token.Value, PositionalArgumentToken)
+					c.replaceFront(Token{Value: token.Value, Type: PositionalArgumentToken})
 
 				// Indicates end of parsing. All remaining arguments are treated as positional arguments only.
 				case v == "--":
@@ -536,39 +568,24 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 
 				// Long flag.
 				case strings.HasPrefix(v, "--"):
-					c.scan.Pop()
 					// Parse it and push the tokens.
 					parts := strings.SplitN(v[2:], "=", 2)
+					tokens := []Token{{Value: parts[0], Type: FlagToken}}
 					if len(parts) > 1 {
-						c.scan.PushTyped(parts[1], FlagValueToken)
+						tokens = append(tokens, Token{Value: parts[1], Type: FlagValueToken})
 					}
-					c.scan.PushTyped(parts[0], FlagToken)
+					c.replaceFront(tokens...)
 
 				// Short flag.
 				case strings.HasPrefix(v, "-"):
-					c.scan.Pop()
-					v = v[1:]
-					_, size := utf8.DecodeRuneInString(v)
-					// Note: tokens must be pushed in reverse order.
-					if tail := v[size:]; tail != "" {
-						c.scan.PushTyped(tail, ShortFlagTailToken)
-					}
-					c.scan.PushTyped(v[:size], ShortFlagToken)
+					c.replaceFront(splitShortFlag(v[1:])...)
 				}
 			default:
-				c.scan.Pop()
-				c.scan.PushTyped(token.Value, PositionalArgumentToken)
+				c.replaceFront(Token{Value: token.Value, Type: PositionalArgumentToken})
 			}
 
 		case ShortFlagTailToken:
-			c.scan.Pop()
-			value := token.String()
-			_, size := utf8.DecodeRuneInString(value)
-			// Note: tokens must be pushed in reverse order.
-			if tail := value[size:]; tail != "" {
-				c.scan.PushTyped(tail, ShortFlagTailToken)
-			}
-			c.scan.PushTyped(value[:size], ShortFlagToken)
+			c.replaceFront(splitShortFlag(token.String())...)
 
 		case FlagToken, ShortFlagToken:
 			arg := token.String()
@@ -576,16 +593,18 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 				if !isUnknownFlagError(err) || positional >= len(node.Positional) || node.Positional[positional].PassthroughMode != PassThroughModeAll {
 					return err
 				}
-				c.scan.Pop()
-				// Restore the argument's spelling before passing it through.
+				// Rejoin any attached value or short flag tail from the same argument.
+				_, index := c.scan.popArg()
 				switch c.scan.Peek().Type {
 				case FlagValueToken:
-					arg += "=" + c.scan.Pop().String()
+					value, _ := c.scan.popArg()
+					arg += "=" + value.String()
 				case ShortFlagTailToken:
-					arg += c.scan.Pop().String()
+					tail, _ := c.scan.popArg()
+					arg += tail.String()
 				default:
 				}
-				c.scan.PushTyped(arg, PositionalArgumentToken)
+				c.scan.pushArg(Token{Value: arg, Type: PositionalArgumentToken}, index)
 			}
 
 		case FlagValueToken:
@@ -603,10 +622,12 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 				}
 
 				arg.Active = true
+				mark := len(c.scan.consumed)
 				err := arg.Parse(c.scan, c.getValue(arg))
 				if err != nil {
 					return err
 				}
+				c.addArgOrigins(arg, mark)
 				c.Path = append(c.Path, &Path{
 					Parent:     node,
 					Positional: arg,
@@ -658,10 +679,12 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 			for _, branch := range node.Children {
 				if branch.Type == ArgumentNode {
 					arg := branch.Argument
+					mark := len(c.scan.consumed)
 					if err := arg.Parse(c.scan, c.getValue(arg)); err == nil {
 						if err := c.checkDefaultCmdFlags(node, branch); err != nil {
 							return err
 						}
+						c.addArgOrigins(arg, mark)
 						c.Path = append(c.Path, &Path{
 							Parent:    node,
 							Argument:  branch,
@@ -742,50 +765,114 @@ func (c *Context) maybeSelectDefault(flags []*Flag, node *Node) error {
 	return nil
 }
 
-// Resolve walks through the traced path, applying resolvers to any unset flags.
-func (c *Context) Resolve() error {
+type resolverResult struct {
+	index     int
+	raw       any
+	origin    Origin
+	detailed  bool
+	lookupErr error
+	decodeErr error
+}
+
+func (r resolverResult) applied() bool {
+	return r.raw != nil && r.lookupErr == nil && r.decodeErr == nil
+}
+
+func (r resolverResult) decode(value *Value, target reflect.Value) error {
+	err := value.parseResolved(r.raw, target)
+	if err != nil && r.detailed {
+		return fmt.Errorf("%w (from %s)", err, r.origin)
+	}
+	return err
+}
+
+func (c *Context) lookupResolver(resolver Resolver, index int, path *Path, value *Value) resolverResult {
+	result := resolverResult{index: index}
+	if value.Flag != nil {
+		result.raw, result.origin, result.detailed, result.lookupErr = resolveWithOrigin(resolver, c, path, value.Flag)
+	} else {
+		result.raw, result.origin, result.detailed, result.lookupErr = resolvePositionalWithOrigin(resolver, c, path, value)
+	}
+	return result
+}
+
+func (c *Context) runsDuringReset(index int, resolver Resolver) bool {
+	early, ok := resolver.(EarlyResolver)
+	return index < c.resetResolverCount && ok && early.ResolveDuringReset()
+}
+
+func (c *Context) resolveEarly() error {
 	resolvers := c.combineResolvers()
-	if len(resolvers) == 0 {
+	c.resetResolverCount = len(resolvers)
+	c.earlyValues = nil
+	for index, resolver := range resolvers {
+		if c.runsDuringReset(index, resolver) {
+			c.earlyValues = map[*Value]resolverResult{}
+			break
+		}
+	}
+	if c.earlyValues == nil {
 		return nil
 	}
 
-	inserted := []*Path{}
-	for _, path := range c.Path {
-		for _, flag := range path.Flags {
-			// Flag has already been set on the command-line.
-			if _, ok := c.values[flag.Value]; ok {
+	return c.visitResolvableValues(func(path *Path, value *Value) error {
+		var selected resolverResult
+		for index, resolver := range resolvers {
+			if !c.runsDuringReset(index, resolver) {
 				continue
 			}
-
-			// Pick the last resolved value.
-			var selected any
-			for _, resolver := range resolvers {
-				s, err := resolver.Resolve(c, path, flag)
-				if err != nil {
-					return fmt.Errorf("%s: %w", flag.ShortSummary(), err)
-				}
-				if s == nil {
-					continue
-				}
-				selected = s
+			result := c.lookupResolver(resolver, index, path, value)
+			if result.lookupErr != nil {
+				selected = result
+				break
 			}
-
-			if selected == nil {
-				continue
+			if result.raw != nil {
+				selected = result
 			}
-
-			scan := Scan().PushTyped(selected, FlagValueToken)
-			delete(c.values, flag.Value)
-			err := flag.Parse(scan, c.getValue(flag.Value))
-			if err != nil {
-				return err
-			}
-			inserted = append(inserted, &Path{
-				Flag:      flag,
-				Resolved:  true,
-				remainder: c.scan.PeekAll(),
-			})
 		}
+		if selected.raw != nil && selected.lookupErr == nil {
+			// Initial values are visible to hooks through the grammar fields.
+			// Keep the argv values separate so they still win in Resolve and Apply.
+			target := newDecodeTarget(value.Target.Type())
+			wasSet := value.Set
+			value.Set = false
+			selected.decodeErr = selected.decode(value, target)
+			if selected.decodeErr == nil {
+				value.Apply(target)
+				c.setOrigin(value, selected.origin)
+			} else {
+				value.Set = wasSet
+			}
+		}
+
+		// Resolve reports lookup errors in registration order and reports a
+		// decode error only if its source wins.
+		if selected.raw != nil || selected.lookupErr != nil {
+			c.earlyValues[value] = selected
+		}
+		return nil
+	})
+}
+
+// Resolve walks the traced path, applying resolvers to unset flags and
+// positional resolvers to omitted positionals.
+func (c *Context) Resolve() error {
+	resolvers := c.combineResolvers()
+	inserted := []*Path{}
+	if err := c.visitResolvableValues(func(path *Path, value *Value) error {
+		resolved, err := c.resolveValue(value, path, resolvers)
+		if err != nil || !resolved {
+			return err
+		}
+		entry := &Path{Flag: value.Flag, Resolved: true, remainder: c.scan.PeekAll()}
+		if value.Flag == nil {
+			entry.Parent = path.Node()
+			entry.Positional = value
+		}
+		inserted = append(inserted, entry)
+		return nil
+	}); err != nil {
+		return err
 	}
 	c.Path = append(c.Path, inserted...)
 	for value, err := range c.resetErrors {
@@ -796,10 +883,72 @@ func (c *Context) Resolve() error {
 	return nil
 }
 
-// Combine application-level resolvers and context resolvers.
+func (c *Context) visitResolvableValues(visit func(*Path, *Value) error) error {
+	for _, path := range c.Path {
+		if node := path.Node(); node != nil {
+			for _, value := range node.Positional {
+				if err := visit(path, value); err != nil {
+					return err
+				}
+			}
+		}
+		for _, flag := range path.Flags {
+			if err := visit(path, flag.Value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// resolveValue parses the last non-nil value from resolvers into value, unless
+// the command line already set it, and records its origin.
+func (c *Context) resolveValue(value *Value, path *Path, resolvers []Resolver) (bool, error) {
+	if _, ok := c.values[value]; ok {
+		return false, nil
+	}
+
+	initial := c.earlyValues[value]
+	var selected resolverResult
+	for index, resolver := range resolvers {
+		result := initial
+		if !c.runsDuringReset(index, resolver) {
+			result = c.lookupResolver(resolver, index, path, value)
+		} else if index != initial.index {
+			continue
+		}
+		if result.lookupErr != nil {
+			return false, fmt.Errorf("%s: %w", value.ShortSummary(), result.lookupErr)
+		}
+		if result.raw != nil {
+			selected = result
+		}
+	}
+	if selected.raw == nil {
+		return false, nil
+	}
+
+	if c.runsDuringReset(selected.index, resolvers[selected.index]) {
+		if selected.decodeErr != nil {
+			return false, selected.decodeErr
+		}
+		// The hook may have updated the initial value in the grammar field.
+		c.values[value] = value.Target
+	} else {
+		if initial.applied() {
+			value.Set = false
+		}
+		if err := selected.decode(value, c.getValue(value)); err != nil {
+			return false, err
+		}
+	}
+	c.addPending(value, selected.origin)
+	return true, nil
+}
+
+// Combine application and context resolvers.
 func (c *Context) combineResolvers() []Resolver {
-	resolvers := []Resolver{}
-	resolvers = append(resolvers, c.Kong.resolvers...)
+	resolvers := append([]Resolver(nil), c.Kong.resolvers...)
 	resolvers = append(resolvers, c.resolvers...)
 	return resolvers
 }
@@ -807,19 +956,24 @@ func (c *Context) combineResolvers() []Resolver {
 func (c *Context) getValue(value *Value) reflect.Value {
 	v, ok := c.values[value]
 	if !ok {
-		v = reflect.New(value.Target.Type()).Elem()
-		switch v.Kind() {
-		case reflect.Ptr:
-			v.Set(reflect.New(v.Type().Elem()))
-		case reflect.Slice:
-			v.Set(reflect.MakeSlice(v.Type(), 0, 0))
-		case reflect.Map:
-			v.Set(reflect.MakeMap(v.Type()))
-		default:
-		}
+		v = newDecodeTarget(value.Target.Type())
 		c.values[value] = v
 	}
 	return v
+}
+
+func newDecodeTarget(typ reflect.Type) reflect.Value {
+	value := reflect.New(typ).Elem()
+	switch typ.Kind() {
+	case reflect.Ptr:
+		value.Set(reflect.New(typ.Elem()))
+	case reflect.Slice:
+		value.Set(reflect.MakeSlice(typ, 0, 0))
+	case reflect.Map:
+		value.Set(reflect.MakeMap(typ))
+	default:
+	}
+	return value
 }
 
 // ApplyDefaults if they are not already set.
@@ -835,10 +989,23 @@ func (c *Context) ApplyDefaults() error {
 			value = node
 		default:
 		}
-		if value != nil {
-			if err := value.ApplyDefault(); err != nil {
-				return err
-			}
+		if value == nil {
+			return next(nil)
+		}
+		if resolved, ok := c.values[value]; ok && reflectValueIsZero(value.Target) {
+			value.Apply(resolved)
+			c.setOrigin(value, c.pending[value]...)
+			return next(nil)
+		}
+		origin, err := value.applyDefault()
+		if err != nil {
+			return err
+		}
+		// A preserved value keeps the origin this context recorded for it,
+		// such as the command line. Visit reaches each value twice, so this
+		// also keeps a default applied on the first visit.
+		if origin.Source != existingSource || c.Origin(value).Source == "" {
+			c.setOrigin(value, origin)
 		}
 		return next(nil)
 	})
@@ -867,6 +1034,7 @@ func (c *Context) Apply() (string, error) {
 		}
 		if value != nil {
 			value.Apply(c.getValue(value))
+			c.setOrigin(value, c.pending[value]...)
 		}
 	}
 
@@ -899,7 +1067,7 @@ func (c *Context) parseFlag(flags []*Flag, match string) (err error) {
 			continue
 		}
 		// Found a matching flag.
-		c.scan.Pop()
+		_, arg := c.scan.popArg()
 		flag.Negated = match == neg && flag.Tag.Negatable != ""
 		if flag.Negated {
 			negatedValue := true
@@ -922,6 +1090,7 @@ func (c *Context) parseFlag(flags []*Flag, match string) (err error) {
 		for _, peer := range c.lastWinsPeers[flag] {
 			peer.Set = false
 			delete(c.values, peer.Value)
+			delete(c.pending, peer.Value)
 		}
 		err := flag.Parse(c.scan, c.getValue(flag.Value))
 		if err != nil {
@@ -931,6 +1100,7 @@ func (c *Context) parseFlag(flags []*Flag, match string) (err error) {
 			}
 			return err
 		}
+		c.addPending(flag.Value, commandLineOrigin(arg, match))
 		c.Path = append(c.Path, &Path{
 			Flag:      flag,
 			remainder: c.scan.PeekAll(),
@@ -1191,12 +1361,6 @@ func checkMissingPositionals(positional int, values []*Value) error {
 	missing := []string{}
 	for ; positional < len(values); positional++ {
 		arg := values[positional]
-		// TODO(aat): Fix hardcoding of these env checks all over the place :\
-		if len(arg.Tag.Envs) != 0 {
-			if atLeastOneEnvSet(arg.Tag.Envs) {
-				continue
-			}
-		}
 		missing = append(missing, "<"+arg.Name+">")
 	}
 	if len(missing) == 0 {
@@ -1365,13 +1529,4 @@ func getValidators(v reflect.Value) (validators []extendedValidatable) {
 		}
 	})
 	return
-}
-
-func atLeastOneEnvSet(envs []string) bool {
-	for _, env := range envs {
-		if _, ok := os.LookupEnv(env); ok {
-			return true
-		}
-	}
-	return false
 }

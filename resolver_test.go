@@ -3,6 +3,7 @@ package kong_test
 import (
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -167,6 +168,238 @@ func TestEnvarsWithDefault(t *testing.T) {
 	_, err = parser.Parse(nil)
 	assert.NoError(t, err)
 	assert.Equal(t, "moo", cli.Flag)
+}
+
+func TestEnvarResolverPreservesOptionalPositional(t *testing.T) {
+	var cli struct {
+		CertFile string `env:"KONG_CERT_FILE" optional:""`
+		KeyFile  string `arg:"" env:"KONG_KEY_FILE" optional:""`
+	}
+	parser := newEnvParser(t, &cli, envMap{
+		"KONG_CERT_FILE": "cert.pem",
+		"KONG_KEY_FILE":  "key.pem",
+	})
+
+	_, err := parser.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "cert.pem", cli.CertFile)
+	assert.Equal(t, "key.pem", cli.KeyFile)
+
+	_, err = parser.Parse([]string{"other-key.pem"})
+	assert.NoError(t, err)
+	assert.Equal(t, "other-key.pem", cli.KeyFile)
+}
+
+func TestEnvarResolverPreservesEmptyAndPriority(t *testing.T) {
+	var cli struct {
+		Flag string `env:"KONG_EMPTY,KONG_FALLBACK" default:"default"`
+	}
+	resolver := kong.ResolverFunc(func(_ *kong.Context, _ *kong.Path, flag *kong.Flag) (any, error) {
+		if flag.Name == "flag" {
+			return "configured", nil
+		}
+		return nil, nil
+	})
+	parser := newEnvParser(t, &cli, envMap{
+		"KONG_EMPTY":    "",
+		"KONG_FALLBACK": "fallback",
+	})
+
+	_, err := parser.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "", cli.Flag)
+
+	parser = mustNew(t, &cli, kong.Resolvers(resolver))
+	ctx, err := parser.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "configured", cli.Flag)
+	assert.Equal(t, kong.Origin{Source: "resolver"}, ctx.Origin(valueFor(t, parser, &cli.Flag)))
+
+	parser = mustNew(t, &cli, kong.ClearResolvers())
+	_, err = parser.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "default", cli.Flag)
+
+	parser = mustNew(t, &cli, kong.ClearResolvers(), kong.Resolvers(kong.EnvResolver()))
+	_, err = parser.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "", cli.Flag)
+}
+
+func TestClearResolversDisablesEnvars(t *testing.T) {
+	t.Run("required flag", func(t *testing.T) {
+		var cli struct {
+			Flag string `env:"KONG_CLEARED_FLAG" required:""`
+		}
+		parser := newEnvParser(t, &cli, envMap{"KONG_CLEARED_FLAG": "from-env"}, kong.ClearResolvers())
+		_, err := parser.Parse(nil)
+		assert.EqualError(t, err, "missing flags: --flag=STRING")
+	})
+
+	t.Run("required positional", func(t *testing.T) {
+		var cli struct {
+			Arg string `arg:"" env:"KONG_CLEARED_ARG"`
+		}
+		parser := newEnvParser(t, &cli, envMap{"KONG_CLEARED_ARG": "from-env"}, kong.ClearResolvers())
+		_, err := parser.Parse(nil)
+		assert.EqualError(t, err, "expected \"<arg>\"")
+	})
+
+	t.Run("invalid default", func(t *testing.T) {
+		var cli struct {
+			Flag string `env:"KONG_CLEARED_FILE" default:"missing-file" type:"existingfile"`
+		}
+		file := t.TempDir() + "/valid-file"
+		assert.NoError(t, os.WriteFile(file, nil, 0o600))
+		parser := newEnvParser(t, &cli, envMap{"KONG_CLEARED_FILE": file}, kong.ClearResolvers())
+		_, err := parser.Parse(nil)
+		assert.Error(t, err)
+	})
+
+	t.Run("hook", func(t *testing.T) {
+		var cli struct {
+			Field envOnlyAfterApply `env:"KONG_CLEARED_HOOK"`
+		}
+		parser := newEnvParser(t, &cli, envMap{"KONG_CLEARED_HOOK": "from-env"}, kong.ClearResolvers())
+		_, err := parser.Parse(nil)
+		assert.NoError(t, err)
+		assert.False(t, cli.Field.called)
+	})
+}
+
+func TestBeforeResolveSeesEnvironment(t *testing.T) {
+	type CLI struct {
+		Flag string `env:"KONG_PHASE_FLAG"`
+		Arg  string `arg:"" optional:"" env:"KONG_PHASE_ARG"`
+	}
+	var cli, before CLI
+	parser := newEnvParser(t, &cli, envMap{
+		"KONG_PHASE_FLAG": "from-env",
+		"KONG_PHASE_ARG":  "arg-from-env",
+	},
+		kong.WithBeforeResolve(func() error {
+			before = cli
+			return nil
+		}))
+
+	_, err := parser.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, CLI{Flag: "from-env", Arg: "arg-from-env"}, before)
+	assert.Equal(t, before, cli)
+}
+
+type earlyResolverFunc struct{ kong.ResolverFunc }
+
+func (earlyResolverFunc) ResolveDuringReset() bool { return true }
+
+func TestEarlyResolverPrecedence(t *testing.T) {
+	tests := []struct {
+		name         string
+		earlyLast    bool
+		lateFromHook bool
+		args         []string
+		want         string
+		decoded      []string
+	}{
+		{name: "EarlyWins", earlyLast: true, want: "early", decoded: []string{"early"}},
+		{name: "LateWins", want: "late", decoded: []string{"early", "late"}},
+		{name: "EarlyResolverAddedByHookRunsLate", lateFromHook: true, want: "late", decoded: []string{"early", "late"}},
+		{name: "ArgvWins", args: []string{"--value=argv"}, want: "argv", decoded: []string{"argv", "early"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var cli struct {
+				Value string `type:"track"`
+			}
+			var before string
+			var decoded []string
+			earlyCalls := 0
+			early := earlyResolverFunc{func(_ *kong.Context, _ *kong.Path, flag *kong.Flag) (any, error) {
+				if flag.Name != "value" {
+					return nil, nil
+				}
+				earlyCalls++
+				return "early", nil
+			}}
+			late := kong.ResolverFunc(func(_ *kong.Context, _ *kong.Path, flag *kong.Flag) (any, error) {
+				if flag.Name != "value" {
+					return nil, nil
+				}
+				assert.Equal(t, "early", before)
+				return "late", nil
+			})
+			resolvers := []kong.Resolver{early, late}
+			if test.earlyLast {
+				resolvers = []kong.Resolver{late, early}
+			}
+			if test.lateFromHook {
+				resolvers = []kong.Resolver{early}
+			}
+			parser := mustNew(t, &cli, kong.ClearResolvers(), kong.Resolvers(resolvers...),
+				kong.WithBeforeResolve(func(ctx *kong.Context) error {
+					before = cli.Value
+					if test.lateFromHook {
+						ctx.AddResolver(earlyResolverFunc{late})
+					}
+					return nil
+				}),
+				kong.NamedMapper("track", kong.MapperFunc(func(ctx *kong.DecodeContext, target reflect.Value) error {
+					var value string
+					if err := ctx.Scan.PopValueInto("string", &value); err != nil {
+						return err
+					}
+					decoded = append(decoded, value)
+					target.SetString(value)
+					return nil
+				})),
+			)
+
+			_, err := parser.Parse(test.args)
+			assert.NoError(t, err)
+			assert.Equal(t, "early", before)
+			assert.Equal(t, test.want, cli.Value)
+			assert.Equal(t, test.decoded, decoded)
+			assert.Equal(t, 1, earlyCalls)
+		})
+	}
+}
+
+func TestEnvarResolverOverridesInvalidDefault(t *testing.T) {
+	var cli struct {
+		Flag string `env:"KONG_VALID_FILE" default:"missing-file" type:"existingfile"`
+	}
+	file := t.TempDir() + "/valid-file"
+	assert.NoError(t, os.WriteFile(file, nil, 0o600))
+	parser := newEnvParser(t, &cli, envMap{"KONG_VALID_FILE": file})
+
+	_, err := parser.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, file, cli.Flag)
+}
+
+func TestEnvarResolverReportsDecodeError(t *testing.T) {
+	var cli struct {
+		Count int `env:"KONG_BAD_COUNT"`
+	}
+	parser := newEnvParser(t, &cli, envMap{"KONG_BAD_COUNT": "wrong"})
+
+	_, err := parser.Parse(nil)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "(from env: KONG_BAD_COUNT)")
+
+	config := writeConfig(t, `{"count": 42}`)
+	parser = mustNew(t, &cli, kong.Configuration(kong.JSON, config))
+	_, err = parser.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, 42, cli.Count)
+
+	var positional struct {
+		Count int `arg:"" env:"KONG_BAD_COUNT"`
+	}
+	parser = mustNew(t, &positional)
+	_, err = parser.Parse(nil)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "(from env: KONG_BAD_COUNT)")
 }
 
 type enableDisable struct {
@@ -338,6 +571,27 @@ func TestJSONBasic(t *testing.T) {
 	assert.True(t, cli.Bool)
 }
 
+func TestJSONResolvesPositional(t *testing.T) {
+	var cli struct {
+		Run struct {
+			Name string `arg:"" env:"KONG_JSON_NAME"`
+		} `cmd:""`
+	}
+	t.Setenv("KONG_JSON_NAME", "environment")
+	resolver, err := kong.JSON(strings.NewReader(`{"name":"configuration"}`))
+	assert.NoError(t, err)
+	parser := mustNew(t, &cli, kong.Resolvers(resolver))
+
+	ctx, err := parser.Parse([]string{"run"})
+	assert.NoError(t, err)
+	assert.Equal(t, "configuration", cli.Run.Name)
+	assert.Equal(t, kong.Origin{Source: "json", Location: "1:2 at key name"}, ctx.Origin(valueFor(t, parser, &cli.Run.Name)))
+
+	_, err = parser.Parse([]string{"run", "command-line"})
+	assert.NoError(t, err)
+	assert.Equal(t, "command-line", cli.Run.Name)
+}
+
 type testUppercaseMapper struct{}
 
 func (testUppercaseMapper) Decode(ctx *kong.DecodeContext, target reflect.Value) error {
@@ -427,6 +681,41 @@ func TestLastResolverWins(t *testing.T) {
 	_, err := p.Parse(nil)
 	assert.NoError(t, err)
 	assert.Equal(t, []int{2}, cli.Int)
+}
+
+type countPositionalResolver struct {
+	kong.ResolverFunc
+	value  string
+	origin kong.Origin
+}
+
+func (r *countPositionalResolver) ResolvePositional(_ *kong.Context, _ *kong.Path, positional *kong.Positional) (any, kong.Origin, error) {
+	if positional.Name != "count" {
+		return nil, kong.Origin{}, nil
+	}
+	return r.value, r.origin, nil
+}
+
+func TestPositionalResolverOrigin(t *testing.T) {
+	var cli struct {
+		Count int `arg:""`
+	}
+	resolver := &countPositionalResolver{
+		ResolverFunc: func(*kong.Context, *kong.Path, *kong.Flag) (any, error) { return nil, nil },
+		value:        "12",
+	}
+	parser := mustNew(t, &cli, kong.Resolvers(resolver))
+
+	ctx, err := parser.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, 12, cli.Count)
+	assert.Equal(t, kong.Origin{Source: "resolver"}, ctx.Origin(valueFor(t, parser, &cli.Count)))
+
+	resolver.value = "invalid"
+	resolver.origin = kong.Origin{Source: "vault", Location: "secret/app#count"}
+	_, err = parser.Parse(nil)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "(from vault: secret/app#count)")
 }
 
 func TestResolverSatisfiesRequired(t *testing.T) {
