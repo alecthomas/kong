@@ -3394,3 +3394,33 @@ func TestParseHyphenParameter(t *testing.T) {
 		assert.Equal(t, &shortFlag{Numeric: -10}, actual)
 	})
 }
+
+func TestNamedMapperDefaultsOnlyForSelectedCommand(t *testing.T) {
+	var cli struct {
+		Global string `optional:"" type:"mytype" default:"global"`
+		CmdA   struct {
+			Val string `optional:"" type:"mytype" default:"foo"`
+		} `cmd:""`
+		CmdB struct {
+			Val string `optional:"" type:"mytype" default:"bar"`
+		} `cmd:""`
+	}
+	defaults := []string{}
+	parser := mustNew(t, &cli, kong.NamedMapper("mytype", kong.MapperFunc(
+		func(ctx *kong.DecodeContext, target reflect.Value) error {
+			var val string
+			if err := ctx.Scan.PopValueInto("val", &val); err != nil {
+				return err
+			}
+			defaults = append(defaults, val)
+			target.SetString(val)
+			return nil
+		},
+	)))
+	_, err := parser.Parse([]string{"cmd-a"})
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"global", "foo"}, defaults)
+	assert.Equal(t, "global", cli.Global)
+	assert.Equal(t, "foo", cli.CmdA.Val)
+	assert.Equal(t, "", cli.CmdB.Val)
+}
