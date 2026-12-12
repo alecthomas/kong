@@ -450,13 +450,13 @@ func (c *Context) Reset() error {
 		if !ok {
 			return next(nil)
 		}
-		origin, err := value.reset()
-		if err != nil && !selected[value] {
-			// Defaults on commands outside the selected path must not fail this parse.
+		if !selected[value] {
 			value.Target.Set(reflect.Zero(value.Target.Type()))
-			origin = Origin{}
-			err = nil
+			value.Set = false
+			c.setOrigin(value, Origin{})
+			return next(nil)
 		}
+		origin, err := value.reset()
 		c.setOrigin(value, origin)
 		if err != nil && (len(c.Kong.resolvers) != 0 || len(c.resolvers) != 0) {
 			// A resolver may supply a valid value after defaults are reset.
@@ -976,6 +976,8 @@ func newDecodeTarget(typ reflect.Type) reflect.Value {
 
 // ApplyDefaults if they are not already set.
 func (c *Context) ApplyDefaults() error {
+	selected := c.selectedValues()
+	hasSelection := c.Selected() != nil
 	return Visit(c.Model.Node, func(node Visitable, next Next) error {
 		var value *Value
 		switch node := node.(type) {
@@ -988,6 +990,9 @@ func (c *Context) ApplyDefaults() error {
 		default:
 		}
 		if value == nil {
+			return next(nil)
+		}
+		if hasSelection && !selected[value] {
 			return next(nil)
 		}
 		if resolved, ok := c.values[value]; ok && reflectValueIsZero(value.Target) {
