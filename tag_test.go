@@ -272,3 +272,47 @@ func TestInvalidRuneErrors(t *testing.T) {
 	_, err := kong.New(&cli)
 	assert.EqualError(t, err, "<anonymous struct>.Flag: invalid short flag name \"invalid\": invalid rune")
 }
+
+func TestHiddenTag(t *testing.T) {
+	type subCmd struct{}
+	var cli struct {
+		HiddenBare    bool   `hidden`
+		HiddenDefault bool   `hidden:""`
+		HiddenTrue    bool   `hidden:"true"`
+		HiddenFalse   bool   `hidden:"false"`
+		HiddenOne     bool   `hidden:"1"`
+		HiddenZero    bool   `hidden:"0"`
+		Visible       bool
+		CmdBare       subCmd `cmd hidden`
+		CmdDefault    subCmd `cmd:"" hidden:""`
+		CmdTrue       subCmd `cmd:"" hidden:"true"`
+		CmdFalse      subCmd `cmd:"" hidden:"false"`
+	}
+	p := mustNew(t, &cli)
+	flags := p.Model.Flags
+	for _, flag := range flags {
+		switch flag.Name {
+		case "hidden-bare", "hidden-default", "hidden-true", "hidden-one":
+			assert.True(t, flag.Hidden, flag.Name)
+		case "hidden-false", "hidden-zero", "visible":
+			assert.False(t, flag.Hidden, flag.Name)
+		}
+	}
+	for _, child := range p.Model.Children {
+		switch child.Name {
+		case "cmd-bare", "cmd-default", "cmd-true":
+			assert.True(t, child.Hidden, child.Name)
+		case "cmd-false":
+			assert.False(t, child.Hidden, child.Name)
+		}
+	}
+}
+
+func TestHiddenTagInvalidError(t *testing.T) {
+	cli := struct {
+		Flag bool `hidden:"invalid"`
+	}{}
+	_, err := kong.New(&cli)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), `invalid boolean value "invalid" for hidden`)
+}
