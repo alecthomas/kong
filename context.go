@@ -353,7 +353,7 @@ func (c *Context) Validate() error { //nolint: gocyclo
 				return err
 			}
 		}
-		if err := checkMissingFlags(path.Flags); err != nil {
+		if err := checkMissingFlags(path.Flags, positionalXorGroups(c.Path)); err != nil {
 			return err
 		}
 	}
@@ -371,10 +371,10 @@ func (c *Context) Validate() error { //nolint: gocyclo
 		}
 	}
 
-	if err := checkMissingChildren(node); err != nil {
+	if err := checkMissingChildren(node, setXorGroups(c.Path)); err != nil {
 		return err
 	}
-	if err := checkMissingPositionals(positionals, node.Positional); err != nil {
+	if err := checkMissingPositionals(positionals, node.Positional, setXorGroups(c.Path)); err != nil {
 		return err
 	}
 	if err := checkXorDuplicatedAndAndMissing(c.Path); err != nil {
@@ -1232,8 +1232,50 @@ func flagChoiceGroups(flag *Flag) []choiceGroup {
 	return groups
 }
 
-func checkMissingFlags(flags []*Flag) error {
+// positionalXorGroups returns the xor groups satisfied by a positional
+// argument that was provided.
+func positionalXorGroups(paths []*Path) map[string]bool {
+	groups := map[string]bool{}
+	for _, path := range paths {
+		if path.Positional != nil && path.Positional.Set {
+			for _, xor := range path.Positional.Tag.Xor {
+				groups[xor] = true
+			}
+		}
+	}
+	return groups
+}
+
+// setXorGroups returns the xor groups satisfied by any provided flag or
+// positional argument.
+func setXorGroups(paths []*Path) map[string]bool {
+	groups := positionalXorGroups(paths)
+	for _, path := range paths {
+		for _, flag := range path.Flags {
+			if flag.Set {
+				for _, xor := range flag.Xor {
+					groups[xor] = true
+				}
+			}
+		}
+	}
+	return groups
+}
+
+func xorGroupSatisfied(xor []string, satisfied map[string]bool) bool {
+	for _, group := range xor {
+		if satisfied[group] {
+			return true
+		}
+	}
+	return false
+}
+
+func checkMissingFlags(flags []*Flag, satisfiedXorGroups map[string]bool) error {
 	choiceGroupSet := map[choiceGroup]bool{}
+	for group := range satisfiedXorGroups {
+		choiceGroupSet[choiceGroup{kind: "xor", name: group}] = true
+	}
 	choiceGroups := map[choiceGroup][]string{}
 	andGroupSet := map[string]bool{}
 	andGroup := map[string][]string{}
@@ -1301,12 +1343,12 @@ func getRequiredAndGroupMap(flags []*Flag) map[string]bool {
 	return andGroupRequired
 }
 
-func checkMissingChildren(node *Node) error {
+func checkMissingChildren(node *Node, satisfiedXorGroups map[string]bool) error {
 	missing := []string{}
 
 	missingArgs := []string{}
 	for _, arg := range node.Positional {
-		if arg.Required && !arg.Set {
+		if arg.Required && !arg.Set && !xorGroupSatisfied(arg.Tag.Xor, satisfiedXorGroups) {
 			missingArgs = append(missingArgs, arg.Summary())
 		}
 	}
@@ -1345,20 +1387,19 @@ func checkMissingChildren(node *Node) error {
 }
 
 // If we're missing any positionals and they're required, return an error.
-func checkMissingPositionals(positional int, values []*Value) error {
-	// All the positionals are in.
-	if positional >= len(values) {
-		return nil
-	}
-
-	// We're low on supplied positionals, but the missing one is optional.
-	if !values[positional].Required {
-		return nil
-	}
-
+// A required positional is not missing if another member of one of its xor
+// groups (a flag or another positional) was provided instead.
+func checkMissingPositionals(positional int, values []*Value, satisfiedXorGroups map[string]bool) error {
 	missing := []string{}
 	for ; positional < len(values); positional++ {
 		arg := values[positional]
+		if !arg.Required {
+			// We're low on supplied positionals, but this one is optional.
+			break
+		}
+		if xorGroupSatisfied(arg.Tag.Xor, satisfiedXorGroups) {
+			continue
+		}
 		missing = append(missing, "<"+arg.Name+">")
 	}
 	if len(missing) == 0 {
@@ -1425,6 +1466,15 @@ func checkXorDuplicatedAndAndMissing(paths []*Path) error {
 
 func checkXorDuplicates(paths []*Path) error {
 	for _, path := range paths {
+		if path.Positional != nil && path.Positional.Set && path.Parent != nil {
+			for _, xor := range path.Positional.Tag.Xor {
+				for _, flag := range path.Parent.Flags {
+					if flag.Set && xorGroupSatisfied(flag.Xor, map[string]bool{xor: true}) {
+						return fmt.Errorf("--%s and <%s> can't be used together", flag.Name, path.Positional.Name)
+					}
+				}
+			}
+		}
 		seen := map[string]*Flag{}
 		for _, flag := range path.Flags {
 			if !flag.Set {
