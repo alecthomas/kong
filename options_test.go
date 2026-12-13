@@ -222,3 +222,22 @@ func TestBindSingletonProviderValueTypedError(t *testing.T) {
 	_, err = ctx.Call(func(string) {})
 	assert.EqualError(t, err, "ERROR: failed")
 }
+
+func TestBindToProviderNilInterface(t *testing.T) {
+	type Tracer interface{ Trace(msg string) }
+	var cli struct{}
+	app, err := New(&cli, BindToProvider(func() (Tracer, error) {
+		return nil, nil
+	}))
+	assert.NoError(t, err)
+
+	ctx, err := app.Parse(nil)
+	assert.NoError(t, err)
+	called := false
+	_, err = ctx.Call(func(tracer Tracer) {
+		called = true
+		assert.Zero(t, tracer)
+	})
+	assert.NoError(t, err)
+	assert.True(t, called)
+}
