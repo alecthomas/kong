@@ -935,7 +935,7 @@ func (f *NamedFileContentFlag) Decode(ctx *DecodeContext) error { //nolint: revi
 	filename = ExpandPath(filename)
 	data, err := os.ReadFile(filename) //nolint: gosec
 	if err != nil {
-		return fmt.Errorf("failed to open %q: %v", filename, err)
+		return fmt.Errorf("failed to open %q: %w", filename, err)
 	}
 	f.Contents = data
 	f.Filename = filename
@@ -959,7 +959,7 @@ func (f *FileContentFlag) Decode(ctx *DecodeContext) error { //nolint: revive
 	filename = ExpandPath(filename)
 	data, err := os.ReadFile(filename) //nolint: gosec
 	if err != nil {
-		return fmt.Errorf("failed to open %q: %v", filename, err)
+		return fmt.Errorf("failed to open %q: %w", filename, err)
 	}
 	*f = data
 	return nil
