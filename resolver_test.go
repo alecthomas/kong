@@ -571,6 +571,31 @@ func TestJSONBasic(t *testing.T) {
 	assert.True(t, cli.Bool)
 }
 
+func TestJSONCamelCaseInNestedObject(t *testing.T) {
+	type Embed struct {
+		WithSnake string
+		WithCamel string
+	}
+	var cli struct {
+		Level Embed `prefix:"level." embed:""`
+	}
+	json := `{
+		"level": {
+			"with_snake": "snake value",
+			"withCamel": "camel value"
+		}
+	}`
+	r, err := kong.JSON(strings.NewReader(json))
+	assert.NoError(t, err)
+
+	parser := mustNew(t, &cli, kong.Resolvers(r))
+	ctx, err := parser.Parse([]string{})
+	assert.NoError(t, err)
+	assert.Equal(t, "snake value", cli.Level.WithSnake)
+	assert.Equal(t, "camel value", cli.Level.WithCamel)
+	assert.Equal(t, kong.Origin{Source: "json", Location: "4:4 at key level.withCamel"}, ctx.Origin(valueFor(t, parser, &cli.Level.WithCamel)))
+}
+
 func TestJSONResolvesPositional(t *testing.T) {
 	var cli struct {
 		Run struct {

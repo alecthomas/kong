@@ -209,18 +209,25 @@ func (r *jsonResolver) lookup(name string) (any, []string) {
 		return raw, []string{snakeCaseName}
 	}
 	var raw any = r.values
-	parts := strings.Split(key, ".")
+	parts := strings.Split(name, ".")
+	path := make([]string, 0, len(parts))
 	for _, part := range parts {
 		values, ok := raw.(map[string]any)
 		if !ok {
 			return nil, nil
 		}
-		raw, ok = values[part]
+		key = strings.ReplaceAll(part, "-", "_")
+		raw, ok = values[key]
+		if !ok && part != "" {
+			key = snakeCase(part)
+			raw, ok = values[key]
+		}
 		if !ok {
 			return nil, nil
 		}
+		path = append(path, key)
 	}
-	return raw, parts
+	return raw, path
 }
 
 func snakeCase(name string) string {
