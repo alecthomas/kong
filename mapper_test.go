@@ -224,6 +224,43 @@ func TestURLMapper(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestURLMapperTypedResolver(t *testing.T) {
+	parsed, err := url.Parse("https://user@example.com/path?q=1")
+	assert.NoError(t, err)
+	for _, value := range []any{parsed, *parsed} {
+		var cli struct {
+			URL *url.URL
+		}
+		resolver := kong.ResolverFunc(func(_ *kong.Context, _ *kong.Path, flag *kong.Flag) (any, error) {
+			if flag.Name == "url" {
+				return value, nil
+			}
+			return nil, nil
+		})
+		k := mustNew(t, &cli, kong.Resolvers(resolver))
+		_, err := k.Parse(nil)
+		assert.NoError(t, err)
+		assert.Equal(t, parsed.String(), cli.URL.String())
+		// The decoded URL must not alias the resolver's value.
+		cli.URL.Host = "other.example.com"
+		assert.Equal(t, "example.com", parsed.Host)
+	}
+
+	var cli struct {
+		URL *url.URL
+	}
+	resolver := kong.ResolverFunc(func(_ *kong.Context, _ *kong.Path, flag *kong.Flag) (any, error) {
+		if flag.Name == "url" {
+			return (*url.URL)(nil), nil
+		}
+		return nil, nil
+	})
+	k := mustNew(t, &cli, kong.Resolvers(resolver))
+	_, err = k.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, (*url.URL)(nil), cli.URL)
+}
+
 func TestSliceConsumesRemainingPositionalArgs(t *testing.T) {
 	var cli struct {
 		Remainder []string `arg:""`
