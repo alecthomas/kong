@@ -855,16 +855,37 @@ func counterMapper() MapperFunc {
 
 func urlMapper() MapperFunc {
 	return func(ctx *DecodeContext, target reflect.Value) error {
-		var urlStr string
-		err := ctx.Scan.PopValueInto("url", &urlStr)
+		t, err := ctx.Scan.PopValue("url")
 		if err != nil {
 			return err
 		}
-		url, err := url.Parse(urlStr)
-		if err != nil {
-			return err
+		var parsed *url.URL
+		switch v := t.Value.(type) {
+		case string:
+			parsed, err = url.Parse(v)
+			if err != nil {
+				return err
+			}
+		case *url.URL:
+			if v != nil {
+				copied := *v
+				if v.User != nil {
+					user := *v.User
+					copied.User = &user
+				}
+				parsed = &copied
+			}
+		case url.URL:
+			copied := v
+			if v.User != nil {
+				user := *v.User
+				copied.User = &user
+			}
+			parsed = &copied
+		default:
+			return fmt.Errorf("expected a url but got %q (%T)", t, t.Value)
 		}
-		target.Set(reflect.ValueOf(url))
+		target.Set(reflect.ValueOf(parsed))
 		return nil
 	}
 }
