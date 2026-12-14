@@ -662,6 +662,15 @@ func existingFileMapper(r *Registry) MapperFunc {
 		if target.Kind() == reflect.Slice {
 			return sliceDecoder(r)(ctx, target)
 		}
+		originalTarget := target
+		originalType := originalTarget.Type()
+		if target.Kind() == reflect.Ptr && !target.IsNil() && target.Elem().Kind() == reflect.String && target.Elem().CanSet() {
+			// Reject inactive branching positional probes before consuming their token.
+			// Inactive defaults also need a settable pointer to restore absence.
+			if ctx.Value.Active || (originalTarget.CanSet() && ctx.Scan.Peek().Type != PositionalArgumentToken) {
+				target = target.Elem()
+			}
+		}
 		if target.Kind() != reflect.String {
 			return fmt.Errorf("\"existingfile\" type must be applied to a string not %s", target.Type())
 		}
@@ -671,7 +680,14 @@ func existingFileMapper(r *Registry) MapperFunc {
 			return err
 		}
 
-		if !ctx.Value.Active || (ctx.Value.Set && ctx.Value.Target.Type() == target.Type()) {
+		if !ctx.Value.Active {
+			if originalTarget.Kind() == reflect.Ptr {
+				// Preserve absence when skipping an inactive default.
+				originalTarget.Set(reflect.Zero(originalTarget.Type()))
+			}
+			return nil
+		}
+		if ctx.Value.Set && ctx.Value.Target.Type() == originalType {
 			// early return to avoid checking extra files that may not exist;
 			// this hack only works because the value provided on the cli is
 			// checked before the default value is checked (if default is set).
@@ -698,6 +714,15 @@ func existingDirMapper(r *Registry) MapperFunc {
 		if target.Kind() == reflect.Slice {
 			return sliceDecoder(r)(ctx, target)
 		}
+		originalTarget := target
+		originalType := originalTarget.Type()
+		if target.Kind() == reflect.Ptr && !target.IsNil() && target.Elem().Kind() == reflect.String && target.Elem().CanSet() {
+			// Reject inactive branching positional probes before consuming their token.
+			// Inactive defaults also need a settable pointer to restore absence.
+			if ctx.Value.Active || (originalTarget.CanSet() && ctx.Scan.Peek().Type != PositionalArgumentToken) {
+				target = target.Elem()
+			}
+		}
 		if target.Kind() != reflect.String {
 			return fmt.Errorf("\"existingdir\" must be applied to a string not %s", target.Type())
 		}
@@ -707,7 +732,14 @@ func existingDirMapper(r *Registry) MapperFunc {
 			return err
 		}
 
-		if !ctx.Value.Active || (ctx.Value.Set && ctx.Value.Target.Type() == target.Type()) {
+		if !ctx.Value.Active {
+			if originalTarget.Kind() == reflect.Ptr {
+				// Preserve absence when skipping an inactive default.
+				originalTarget.Set(reflect.Zero(originalTarget.Type()))
+			}
+			return nil
+		}
+		if ctx.Value.Set && ctx.Value.Target.Type() == originalType {
 			// early return to avoid checking extra dirs that may not exist;
 			// this hack only works because the value provided on the cli is
 			// checked before the default value is checked (if default is set).

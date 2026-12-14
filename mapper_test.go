@@ -639,6 +639,185 @@ func TestPathMapperWithDefaultUsingStringPointer(t *testing.T) {
 	})
 }
 
+func TestExistingPathMappersUsingStringPointers(t *testing.T) {
+	type CLI struct {
+		File *string `type:"existingfile"`
+		Dir  *string `type:"existingdir"`
+	}
+	file, err := filepath.Abs("testdata/file.txt")
+	assert.NoError(t, err)
+	dir := filepath.Dir(file)
+	dash := "-"
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantFile *string
+		wantDir  *string
+		wantErr  string
+		missing  bool
+	}{
+		{name: "absent"},
+		{name: "file", args: []string{"--file", "testdata/file.txt"}, wantFile: &file},
+		{name: "directory", args: []string{"--dir", "testdata"}, wantDir: &dir},
+		{name: "both", args: []string{"--file", file, "--dir", dir}, wantFile: &file, wantDir: &dir},
+		{name: "stdin", args: []string{"--file", "-"}, wantFile: &dash},
+		{name: "file is directory", args: []string{"--file", dir}, wantErr: "exists but is a directory"},
+		{name: "directory is file", args: []string{"--dir", file}, wantErr: "exists but is not a directory"},
+		{name: "missing file", args: []string{"--file", "testdata/missing.txt"}, missing: true},
+		{name: "missing directory", args: []string{"--dir", "missing-dir"}, missing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cli CLI
+			_, err := mustNew(t, &cli).Parse(tc.args)
+			switch {
+			case tc.missing:
+				assert.IsError(t, err, os.ErrNotExist)
+			case tc.wantErr != "":
+				assert.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+			default:
+				assert.NoError(t, err)
+				assert.Equal(t, tc.wantFile, cli.File)
+				assert.Equal(t, tc.wantDir, cli.Dir)
+			}
+		})
+	}
+}
+
+func TestExistingPathMappersWithDefaultUsingStringPointers(t *testing.T) {
+	file, err := filepath.Abs("testdata/file.txt")
+	assert.NoError(t, err)
+	dir := filepath.Dir(file)
+
+	t.Run("valid defaults", func(t *testing.T) {
+		var cli struct {
+			File *string `type:"existingfile" default:"testdata/file.txt"`
+			Dir  *string `type:"existingdir" default:"testdata"`
+		}
+		_, err := mustNew(t, &cli).Parse(nil)
+		assert.NoError(t, err)
+		assert.Equal(t, &file, cli.File)
+		assert.Equal(t, &dir, cli.Dir)
+	})
+
+	t.Run("override missing defaults", func(t *testing.T) {
+		var cli struct {
+			File *string `type:"existingfile" default:"testdata/missing.txt"`
+			Dir  *string `type:"existingdir" default:"missing-dir"`
+		}
+		_, err := mustNew(t, &cli).Parse([]string{"--file", file, "--dir", dir})
+		assert.NoError(t, err)
+		assert.Equal(t, &file, cli.File)
+		assert.Equal(t, &dir, cli.Dir)
+	})
+
+	t.Run("inactive subcommand defaults", func(t *testing.T) {
+		var cli struct {
+			A struct{} `cmd:""`
+			B struct {
+				File *string `type:"existingfile" default:"testdata/missing.txt"`
+				Dir  *string `type:"existingdir" default:"missing-dir"`
+			} `cmd:""`
+		}
+		_, err := mustNew(t, &cli).Parse([]string{"a"})
+		assert.NoError(t, err)
+		assert.Equal(t, (*string)(nil), cli.B.File)
+		assert.Equal(t, (*string)(nil), cli.B.Dir)
+	})
+
+	t.Run("unoverridden missing defaults", func(t *testing.T) {
+		var cli struct {
+			File *string `type:"existingfile" default:"testdata/missing.txt"`
+			Dir  *string `type:"existingdir" default:"missing-dir"`
+		}
+		_, err := mustNew(t, &cli).Parse([]string{"--dir", dir})
+		assert.IsError(t, err, os.ErrNotExist)
+		assert.Contains(t, err.Error(), "missing.txt")
+
+		_, err = mustNew(t, &cli).Parse([]string{"--file", file})
+		assert.IsError(t, err, os.ErrNotExist)
+		assert.Contains(t, err.Error(), "missing-dir")
+	})
+}
+
+func TestExistingPathMappersBranchingPositionalFallback(t *testing.T) {
+	var fileCLI struct {
+		File struct {
+			File *string `arg:"" type:"existingfile"`
+		} `arg:""`
+		Name struct {
+			Name string `arg:""`
+		} `arg:""`
+	}
+	var dirCLI struct {
+		Dir struct {
+			Dir *string `arg:"" type:"existingdir"`
+		} `arg:""`
+		Name struct {
+			Name string `arg:""`
+		} `arg:""`
+	}
+	for _, tc := range []struct {
+		name     string
+		cli      any
+		path     string
+		fallback *string
+		pointer  **string
+	}{
+		{name: "file", cli: &fileCLI, path: "testdata/missing.txt", fallback: &fileCLI.Name.Name, pointer: &fileCLI.File.File},
+		{name: "directory", cli: &dirCLI, path: "missing-dir", fallback: &dirCLI.Name.Name, pointer: &dirCLI.Dir.Dir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, err := mustNew(t, tc.cli).Parse([]string{tc.path})
+			assert.NoError(t, err)
+			assert.Equal(t, "<name>", ctx.Command())
+			assert.Equal(t, tc.path, *tc.fallback)
+			assert.Equal(t, (*string)(nil), *tc.pointer)
+		})
+	}
+}
+
+func TestExistingPathMappersOrdinaryPositionalsUsingStringPointers(t *testing.T) {
+	t.Run("file", func(t *testing.T) {
+		var cli struct {
+			File *string `arg:"" type:"existingfile"`
+		}
+		file, err := filepath.Abs("testdata/file.txt")
+		assert.NoError(t, err)
+		_, err = mustNew(t, &cli).Parse([]string{"testdata/file.txt"})
+		assert.NoError(t, err)
+		assert.Equal(t, &file, cli.File)
+	})
+	t.Run("directory", func(t *testing.T) {
+		var cli struct {
+			Dir *string `arg:"" type:"existingdir"`
+		}
+		dir, err := filepath.Abs("testdata")
+		assert.NoError(t, err)
+		_, err = mustNew(t, &cli).Parse([]string{"testdata"})
+		assert.NoError(t, err)
+		assert.Equal(t, &dir, cli.Dir)
+	})
+}
+
+func TestExistingPathMappersInactiveNonSettablePointer(t *testing.T) {
+	registry := kong.NewRegistry().RegisterDefaults()
+	for _, name := range []string{"existingfile", "existingdir"} {
+		t.Run(name, func(t *testing.T) {
+			s := "unchanged"
+			target := reflect.ValueOf(&s)
+			scan := kong.Scan().PushTyped("missing", kong.FlagValueToken)
+			ctx := &kong.DecodeContext{Value: &kong.Value{}, Scan: scan}
+			err := registry.ForNamedValue(name, target).Decode(ctx, target)
+			assert.Error(t, err)
+			assert.Contains(t, err.Error(), "must be applied to a string not *string")
+			assert.Equal(t, "unchanged", s)
+			assert.Equal(t, kong.FlagValueToken, scan.Peek().Type)
+			assert.Equal(t, "missing", scan.Peek().Value)
+		})
+	}
+}
+
 //nolint:dupl
 func TestExistingFileMapper(t *testing.T) {
 	type CLI struct {
