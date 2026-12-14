@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // A Resolver resolves a Flag value from an external source.
@@ -225,7 +226,8 @@ func (r *jsonResolver) lookup(name string) (any, []string) {
 
 func snakeCase(name string) string {
 	name = strings.Join(strings.Split(strings.Title(name), "-"), "") //nolint:staticcheck // Unicode punctuation not an issue
-	return strings.ToLower(name[:1]) + name[1:]
+	_, size := utf8.DecodeRuneInString(name)
+	return strings.ToLower(name[:size]) + name[size:]
 }
 
 type envarResolver struct{}
