@@ -322,14 +322,16 @@ func (c *Context) Validate() error { //nolint: gocyclo
 			desc = ""
 
 		case *Node:
-			value = node.Target
-			desc = node.Path()
+			// Validate command nodes after their parsed flags and positionals.
+			continue
 		}
-		for _, validate := range getValidators(value) {
-			if err := validate.Validate(c); err != nil {
-				if desc != "" {
-					return fmt.Errorf("%s: %w", desc, err)
-				}
+		if err := c.validateTarget(value, desc); err != nil {
+			return err
+		}
+	}
+	for _, el := range c.Path {
+		if node, ok := el.Visitable().(*Node); ok {
+			if err := c.validateTarget(node.Target, node.Path()); err != nil {
 				return err
 			}
 		}
@@ -385,6 +387,18 @@ func (c *Context) Validate() error { //nolint: gocyclo
 		value := node.Argument
 		if value.Required && !value.Set {
 			return fmt.Errorf("%s is required", node.Summary())
+		}
+	}
+	return nil
+}
+
+func (c *Context) validateTarget(value reflect.Value, desc string) error {
+	for _, validate := range getValidators(value) {
+		if err := validate.Validate(c); err != nil {
+			if desc != "" {
+				return fmt.Errorf("%s: %w", desc, err)
+			}
+			return err
 		}
 	}
 	return nil
