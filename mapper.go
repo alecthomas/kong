@@ -296,7 +296,8 @@ func (r *Registry) RegisterDefaults() *Registry {
 type boolMapper struct{}
 
 func (boolMapper) Decode(ctx *DecodeContext, target reflect.Value) error {
-	if ctx.Scan.Peek().Type == FlagValueToken {
+	tokenType := ctx.Scan.Peek().Type
+	if tokenType == FlagValueToken || (tokenType == PositionalArgumentToken && ctx.Value.Flag == nil) {
 		token := ctx.Scan.Pop()
 		value, err := parseBoolToken(token)
 		if err != nil {

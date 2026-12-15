@@ -913,3 +913,24 @@ func TestFileMapperWithDefaultNonExistentFile(t *testing.T) {
 	assert.Contains(t, err.Error(), "missing-default.txt")
 	assert.IsError(t, err, os.ErrNotExist)
 }
+
+func TestBoolPositionalConsumesItsValue(t *testing.T) {
+	for _, tc := range []struct {
+		arg  string
+		want bool
+	}{
+		{"true", true},
+		{"false", false},
+	} {
+		t.Run(tc.arg, func(t *testing.T) {
+			var cli struct {
+				Enabled bool   `arg:""`
+				Name    string `arg:""`
+			}
+			_, err := mustNew(t, &cli).Parse([]string{tc.arg, "next"})
+			assert.NoError(t, err)
+			assert.Equal(t, tc.want, cli.Enabled)
+			assert.Equal(t, "next", cli.Name)
+		})
+	}
+}
