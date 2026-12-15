@@ -2596,6 +2596,24 @@ func TestPassthroughCmd(t *testing.T) {
 	}
 }
 
+func TestPassthroughCmdPartial(t *testing.T) {
+	var cli struct {
+		Flag string
+		Cmd  struct {
+			Args []string `arg:"" optional:""`
+		} `cmd:"" passthrough:"partial"`
+	}
+	p := mustNew(t, &cli)
+
+	_, err := p.Parse([]string{"cmd", "--flag", "wrapper", "tool", "--flag", "forwarded"})
+	assert.NoError(t, err)
+	assert.Equal(t, "wrapper", cli.Flag)
+	assert.Equal(t, []string{"tool", "--flag", "forwarded"}, cli.Cmd.Args)
+
+	_, err = p.Parse([]string{"cmd", "--invalid", "tool"})
+	assert.EqualError(t, err, "unknown flag --invalid")
+}
+
 func TestPassthroughCmdOnlyArgs(t *testing.T) {
 	var cli struct {
 		Command struct {
