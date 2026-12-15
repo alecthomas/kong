@@ -695,7 +695,8 @@ type Validatable interface {
 ```
 
 If one of these nodes is in the active command-line it will be called during
-normal validation.
+normal validation. Kong calls the application validator first, then validators
+on parsed flags and positional values, then command validators.
 
 ## Modifying Kong's behaviour
 
