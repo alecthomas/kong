@@ -825,9 +825,15 @@ func counterMapper() MapperFunc {
 			// counter declared as a uint or float field doesn't panic.
 			switch target.Kind() {
 			case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+				if target.OverflowInt(n) {
+					return fmt.Errorf("counter value %d overflows %s", n, target.Type())
+				}
 				target.SetInt(n)
 			case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-				target.SetUint(uint64(n)) //nolint:gosec // a counter value is small and non-negative
+				if n < 0 || target.OverflowUint(uint64(n)) {
+					return fmt.Errorf("counter value %d overflows %s", n, target.Type())
+				}
+				target.SetUint(uint64(n))
 			case reflect.Float32, reflect.Float64:
 				target.SetFloat(float64(n))
 			default:
