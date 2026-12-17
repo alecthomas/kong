@@ -353,7 +353,38 @@ func (k *Kong) Parse(args []string) (ctx *Context, err error) {
 	if err = k.applyHook(ctx, "AfterApply"); err != nil {
 		return nil, &ParseError{error: err, Context: ctx}
 	}
+	k.warnDeprecated(ctx)
 	return ctx, nil
+}
+
+func (k *Kong) warnDeprecated(ctx *Context) {
+	warned := map[*Tag]bool{}
+	for _, path := range ctx.Path {
+		if path.Resolved {
+			continue
+		}
+		var tag *Tag
+		var name string
+		switch {
+		case path.Flag != nil:
+			tag, name = path.Flag.Tag, "--"+path.Flag.Name
+		case path.Positional != nil:
+			tag, name = path.Positional.Tag, "<"+path.Positional.Name+">"
+		case path.Command != nil:
+			tag, name = path.Command.Tag, path.Command.Path()
+		case path.Argument != nil:
+			tag, name = path.Argument.Tag, path.Argument.Path()
+		}
+		if tag == nil || !tag.Has("deprecated") || warned[tag] {
+			continue
+		}
+		warned[tag] = true
+		message := name + " is deprecated."
+		if detail := tag.Get("deprecated"); detail != "" {
+			message += " " + detail
+		}
+		formatMultilineMessage(k.Stderr, []string{k.Model.Name, "warning"}, "%s", message)
+	}
 }
 
 func (k *Kong) applyHook(ctx *Context, name string) error {
