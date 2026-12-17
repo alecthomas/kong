@@ -6,7 +6,8 @@ type BeforeReset interface {
 	BeforeReset(args ...any) error
 }
 
-// BeforeResolve is a documentation-only interface describing hooks that run before resolvers are applied.
+// BeforeResolve is a documentation-only interface describing hooks that run
+// after initial values are set and before the remaining resolvers are applied.
 type BeforeResolve interface {
 	// This is not the correct signature - see README for details.
 	BeforeResolve(args ...any) error

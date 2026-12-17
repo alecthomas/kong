@@ -135,7 +135,8 @@ func WithBeforeReset(fn any) Option {
 	return withHook("BeforeReset", fn)
 }
 
-// WithBeforeResolve registers a hook to run before resolvers are applied.
+// WithBeforeResolve registers a hook to run after initial values are set and
+// before the remaining resolvers are applied.
 func WithBeforeResolve(fn any) Option {
 	return withHook("BeforeResolve", fn)
 }
@@ -405,7 +406,7 @@ func ShortUsageOnError() Option {
 	})
 }
 
-// ClearResolvers clears all existing resolvers.
+// ClearResolvers clears all resolvers, including the default environment resolver.
 func ClearResolvers() Option {
 	return OptionFunc(func(k *Kong) error {
 		k.resolvers = nil
@@ -413,7 +414,7 @@ func ClearResolvers() Option {
 	})
 }
 
-// Resolvers registers flag resolvers.
+// Resolvers registers resolvers for flags and, when supported, positional arguments.
 func Resolvers(resolvers ...Resolver) Option {
 	return OptionFunc(func(k *Kong) error {
 		k.resolvers = append(k.resolvers, resolvers...)

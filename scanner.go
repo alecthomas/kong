@@ -113,6 +113,24 @@ func (t Token) IsValue() bool {
 type Scanner struct {
 	allowHyphenated bool
 	args            []Token
+	// argv holds the original argument index of each token in args, or -1
+	// for a token that did not come from the command line. It is nil, and
+	// every index unknown, unless the Scanner was created by scanArgv.
+	argv []int
+	// consumed records the argument index of each token removed by Pop, so a
+	// Context can attribute a value to the arguments its Mapper consumed.
+	consumed []int
+}
+
+// scanArgv creates a Scanner over command-line arguments that tracks the
+// original index of each token through splitting and retyping.
+func scanArgv(args ...string) *Scanner {
+	s := Scan(args...)
+	s.argv = make([]int, len(args))
+	for i := range args {
+		s.argv[i] = i
+	}
+	return s
 }
 
 // ScanAsType creates a new Scanner from args with the given type.
@@ -149,12 +167,27 @@ func (s *Scanner) Len() int {
 
 // Pop the front token off the Scanner.
 func (s *Scanner) Pop() Token {
-	if len(s.args) == 0 {
-		return Token{Type: EOLToken}
+	token, arg := s.popArg()
+	if arg >= 0 {
+		s.consumed = append(s.consumed, arg)
 	}
-	arg := s.args[0]
+	return token
+}
+
+// popArg pops the front token and returns its original argument index, or -1
+// if unknown. Unlike Pop, it does not record the token as consumed.
+func (s *Scanner) popArg() (Token, int) {
+	if len(s.args) == 0 {
+		return Token{Type: EOLToken}, -1
+	}
+	token := s.args[0]
 	s.args = s.args[1:]
-	return arg
+	arg := -1
+	if s.argv != nil {
+		arg = s.argv[0]
+		s.argv = s.argv[1:]
+	}
+	return token, arg
 }
 
 type expectedError struct {
@@ -231,6 +264,15 @@ func (s *Scanner) PushTyped(arg any, typ TokenType) *Scanner {
 
 // PushToken pushes a preconstructed Token onto the front of the Scanner.
 func (s *Scanner) PushToken(token Token) *Scanner {
+	return s.pushArg(token, -1)
+}
+
+// pushArg pushes token onto the front of the Scanner with its original
+// argument index, or -1 if unknown.
+func (s *Scanner) pushArg(token Token, arg int) *Scanner {
 	s.args = append([]Token{token}, s.args...)
+	if s.argv != nil {
+		s.argv = append([]int{arg}, s.argv...)
+	}
 	return s
 }
