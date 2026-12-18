@@ -474,7 +474,11 @@ func (f *Flag) FormatPlaceHolder() string {
 		if f.Value.Tag.MapSep != -1 && f.Tag.Type == "" {
 			tail = string(f.Value.Tag.MapSep) + "..."
 		}
-		return "KEY=VALUE" + tail
+		assign := "="
+		if _, ok := f.Value.Mapper.(mapMapper); ok {
+			assign = string(mapAssignmentSep(f.Value))
+		}
+		return "KEY" + assign + "VALUE" + tail
 	}
 	if f.Tag != nil && f.Tag.TypeName != "" {
 		return strings.ToUpper(dashedString(f.Tag.TypeName)) + tail
