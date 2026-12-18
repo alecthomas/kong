@@ -461,6 +461,19 @@ func floatDecoder(bits int) MapperFunc {
 	}
 }
 
+// mapAssignmentSep returns the character separating a key from its value in a
+// map entry. It is the sep tag, which defaults to '=' for maps.
+func mapAssignmentSep(ctx *DecodeContext) rune {
+	typ := ctx.Value.Target.Type()
+	for typ.Kind() == reflect.Ptr {
+		typ = typ.Elem()
+	}
+	if typ.Kind() == reflect.Map && ctx.Value.Tag.Sep > 0 {
+		return ctx.Value.Tag.Sep
+	}
+	return '='
+}
+
 func mapDecoder(r *Registry) MapperFunc {
 	return func(ctx *DecodeContext, target reflect.Value) error {
 		if target.IsNil() {
@@ -468,12 +481,13 @@ func mapDecoder(r *Registry) MapperFunc {
 		}
 		el := target.Type()
 		mapsep := ctx.Value.Tag.MapSep
+		assign := mapAssignmentSep(ctx)
 		var childScanner *Scanner
 		if ctx.Value.Flag != nil {
 			t := ctx.Scan.Pop()
 			// If decoding a flag, we need an value.
 			if t.IsEOL() {
-				return fmt.Errorf("missing value, expecting \"<key>=<value>%c...\"", mapsep)
+				return fmt.Errorf("missing value, expecting \"<key>%c<value>%c...\"", assign, mapsep)
 			}
 			switch v := t.Value.(type) {
 			case string:
@@ -504,9 +518,9 @@ func mapDecoder(r *Registry) MapperFunc {
 			if err != nil {
 				return err
 			}
-			parts := strings.SplitN(token, "=", 2)
+			parts := strings.SplitN(token, string(assign), 2)
 			if len(parts) != 2 {
-				return fmt.Errorf("expected \"<key>=<value>\" but got %q", token)
+				return fmt.Errorf("expected \"<key>%c<value>\" but got %q", assign, token)
 			}
 			key, value := parts[0], parts[1]
 
@@ -549,6 +563,15 @@ func sliceDecoder(r *Registry) MapperFunc {
 	return func(ctx *DecodeContext, target reflect.Value) error {
 		el := target.Type().Elem()
 		sep := ctx.Value.Tag.Sep
+		if ctx.Value != nil && ctx.Value.Target.IsValid() {
+			typ := ctx.Value.Target.Type()
+			for typ.Kind() == reflect.Ptr {
+				typ = typ.Elem()
+			}
+			if typ.Kind() == reflect.Map {
+				sep = ','
+			}
+		}
 		var childScanner *Scanner
 		if ctx.Value.Flag != nil {
 			t := ctx.Scan.Pop()
