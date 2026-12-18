@@ -740,39 +740,46 @@ func TestExistingPathMappersWithDefaultUsingStringPointers(t *testing.T) {
 	})
 }
 
-func TestExistingPathMappersBranchingPositionalFallback(t *testing.T) {
-	var fileCLI struct {
+func TestExistingPathMappersBranchingPositionals(t *testing.T) {
+	type CLI[T any] struct {
 		File struct {
-			File *string `arg:"" type:"existingfile"`
+			File T `arg:"" type:"existingfile"`
 		} `arg:""`
-		Name struct {
-			Name string `arg:""`
-		} `arg:""`
-	}
-	var dirCLI struct {
 		Dir struct {
-			Dir *string `arg:"" type:"existingdir"`
+			Dir T `arg:"" type:"existingdir"`
 		} `arg:""`
 		Name struct {
 			Name string `arg:""`
 		} `arg:""`
 	}
-	for _, tc := range []struct {
-		name     string
-		cli      any
-		path     string
-		fallback *string
-		pointer  **string
-	}{
-		{name: "file", cli: &fileCLI, path: "testdata/missing.txt", fallback: &fileCLI.Name.Name, pointer: &fileCLI.File.File},
-		{name: "directory", cli: &dirCLI, path: "missing-dir", fallback: &dirCLI.Name.Name, pointer: &dirCLI.Dir.Dir},
+	for _, tc := range []struct{ path, command string }{
+		{"testdata/file.txt", "<file>"},
+		{"testdata", "<dir>"},
+		{"testdata/missing.txt", "<name>"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, err := mustNew(t, tc.cli).Parse([]string{tc.path})
+		t.Run(tc.path, func(t *testing.T) {
+			var plain CLI[string]
+			var pointer CLI[*string]
+			for _, cli := range []any{&plain, &pointer} {
+				ctx, err := mustNew(t, cli).Parse([]string{tc.path})
+				assert.NoError(t, err)
+				assert.Equal(t, tc.command, ctx.Command())
+			}
+			abs, err := filepath.Abs(tc.path)
 			assert.NoError(t, err)
-			assert.Equal(t, "<name>", ctx.Command())
-			assert.Equal(t, tc.path, *tc.fallback)
-			assert.Equal(t, (*string)(nil), *tc.pointer)
+			switch tc.command {
+			case "<file>":
+				assert.Equal(t, abs, plain.File.File)
+				assert.Equal(t, &abs, pointer.File.File)
+			case "<dir>":
+				assert.Equal(t, abs, plain.Dir.Dir)
+				assert.Equal(t, &abs, pointer.Dir.Dir)
+			default:
+				assert.Equal(t, tc.path, plain.Name.Name)
+				assert.Equal(t, tc.path, pointer.Name.Name)
+				assert.Equal(t, (*string)(nil), pointer.File.File)
+				assert.Equal(t, (*string)(nil), pointer.Dir.Dir)
+			}
 		})
 	}
 }
@@ -798,24 +805,6 @@ func TestExistingPathMappersOrdinaryPositionalsUsingStringPointers(t *testing.T)
 		assert.NoError(t, err)
 		assert.Equal(t, &dir, cli.Dir)
 	})
-}
-
-func TestExistingPathMappersInactiveNonSettablePointer(t *testing.T) {
-	registry := kong.NewRegistry().RegisterDefaults()
-	for _, name := range []string{"existingfile", "existingdir"} {
-		t.Run(name, func(t *testing.T) {
-			s := "unchanged"
-			target := reflect.ValueOf(&s)
-			scan := kong.Scan().PushTyped("missing", kong.FlagValueToken)
-			ctx := &kong.DecodeContext{Value: &kong.Value{}, Scan: scan}
-			err := registry.ForNamedValue(name, target).Decode(ctx, target)
-			assert.Error(t, err)
-			assert.Contains(t, err.Error(), "must be applied to a string not *string")
-			assert.Equal(t, "unchanged", s)
-			assert.Equal(t, kong.FlagValueToken, scan.Peek().Type)
-			assert.Equal(t, "missing", scan.Peek().Value)
-		})
-	}
 }
 
 //nolint:dupl

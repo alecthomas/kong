@@ -286,8 +286,8 @@ func (r *Registry) RegisterDefaults() *Registry {
 		RegisterType(reflect.TypeOf(&url.URL{}), urlMapper()).
 		RegisterType(reflect.TypeOf(&os.File{}), fileMapper(r)).
 		RegisterName("path", pathMapper(r)).
-		RegisterName("existingfile", existingFileMapper(r)).
-		RegisterName("existingdir", existingDirMapper(r)).
+		RegisterName("existingfile", existingPathMapper(r, false)).
+		RegisterName("existingdir", existingPathMapper(r, true)).
 		RegisterName("counter", counterMapper()).
 		RegisterName("filecontent", fileContentMapper(r)).
 		RegisterKind(reflect.Ptr, ptrMapper{r})
@@ -597,12 +597,7 @@ func pathMapper(r *Registry) MapperFunc {
 			return sliceDecoder(r)(ctx, target)
 		}
 		originalTarget := target
-		if target.Kind() == reflect.Ptr && target.Elem().Kind() == reflect.String {
-			if target.IsNil() {
-				return nil
-			}
-			target = target.Elem()
-		}
+		target = pathStringTarget(target)
 		if target.Kind() != reflect.String {
 			return fmt.Errorf("\"path\" type must be applied to a string not %s", target.Type())
 		}
@@ -657,104 +652,56 @@ func fileMapper(r *Registry) MapperFunc {
 	}
 }
 
-func existingFileMapper(r *Registry) MapperFunc {
-	return func(ctx *DecodeContext, target reflect.Value) error {
-		if target.Kind() == reflect.Slice {
-			return sliceDecoder(r)(ctx, target)
-		}
-		originalTarget := target
-		originalType := originalTarget.Type()
-		if target.Kind() == reflect.Ptr && !target.IsNil() && target.Elem().Kind() == reflect.String && target.Elem().CanSet() {
-			// Reject inactive branching positional probes before consuming their token.
-			// Inactive defaults also need a settable pointer to restore absence.
-			if ctx.Value.Active || (originalTarget.CanSet() && ctx.Scan.Peek().Type != PositionalArgumentToken) {
-				target = target.Elem()
-			}
-		}
-		if target.Kind() != reflect.String {
-			return fmt.Errorf("\"existingfile\" type must be applied to a string not %s", target.Type())
-		}
-		var path string
-		err := ctx.Scan.PopValueInto("file", &path)
-		if err != nil {
-			return err
-		}
-
-		if !ctx.Value.Active {
-			if originalTarget.Kind() == reflect.Ptr {
-				// Preserve absence when skipping an inactive default.
-				originalTarget.Set(reflect.Zero(originalTarget.Type()))
-			}
-			return nil
-		}
-		if ctx.Value.Set && ctx.Value.Target.Type() == originalType {
-			// early return to avoid checking extra files that may not exist;
-			// this hack only works because the value provided on the cli is
-			// checked before the default value is checked (if default is set).
-			return nil
-		}
-
-		if path != "-" {
-			path = ExpandPath(path)
-			stat, err := os.Stat(path)
-			if err != nil {
-				return err
-			}
-			if stat.IsDir() {
-				return fmt.Errorf("%q exists but is a directory", path)
-			}
-		}
-		target.SetString(path)
-		return nil
+func pathStringTarget(target reflect.Value) reflect.Value {
+	if target.Kind() == reflect.Ptr && !target.IsNil() && target.Elem().Kind() == reflect.String {
+		return target.Elem()
 	}
+	return target
 }
 
-func existingDirMapper(r *Registry) MapperFunc {
+func existingPathMapper(r *Registry, directory bool) MapperFunc {
 	return func(ctx *DecodeContext, target reflect.Value) error {
 		if target.Kind() == reflect.Slice {
 			return sliceDecoder(r)(ctx, target)
 		}
-		originalTarget := target
-		originalType := originalTarget.Type()
-		if target.Kind() == reflect.Ptr && !target.IsNil() && target.Elem().Kind() == reflect.String && target.Elem().CanSet() {
-			// Reject inactive branching positional probes before consuming their token.
-			// Inactive defaults also need a settable pointer to restore absence.
-			if ctx.Value.Active || (originalTarget.CanSet() && ctx.Scan.Peek().Type != PositionalArgumentToken) {
-				target = target.Elem()
+		dest := pathStringTarget(target)
+		if dest.Kind() != reflect.String {
+			if directory {
+				return fmt.Errorf("\"existingdir\" must be applied to a string not %s", target.Type())
 			}
+			return fmt.Errorf("\"existingfile\" type must be applied to a string not %s", target.Type())
 		}
-		if target.Kind() != reflect.String {
-			return fmt.Errorf("\"existingdir\" must be applied to a string not %s", target.Type())
-		}
+
+		// Branching arguments aren't active yet. Only consume the token once
+		// the path matches, so the next branch can try it on failure.
+		scan := *ctx.Scan
 		var path string
-		err := ctx.Scan.PopValueInto("file", &path)
-		if err != nil {
+		if err := scan.PopValueInto("file", &path); err != nil {
 			return err
 		}
-
-		if !ctx.Value.Active {
-			if originalTarget.Kind() == reflect.Ptr {
-				// Preserve absence when skipping an inactive default.
-				originalTarget.Set(reflect.Zero(originalTarget.Type()))
+		if !ctx.Value.Active && ctx.Scan.Peek().Type == FlagValueToken {
+			// Value.Parse allocated the pointer for an inactive default.
+			if target.Kind() == reflect.Ptr && target.CanSet() {
+				target.Set(reflect.Zero(target.Type()))
 			}
-			return nil
+		} else if !ctx.Value.Set || ctx.Value.Target.Type() != target.Type() {
+			// Don't check a default when the command line supplied a value.
+			if directory || path != "-" {
+				path = ExpandPath(path)
+				stat, err := os.Stat(path)
+				if err != nil {
+					return err
+				}
+				if directory && !stat.IsDir() {
+					return fmt.Errorf("%q exists but is not a directory", path)
+				}
+				if !directory && stat.IsDir() {
+					return fmt.Errorf("%q exists but is a directory", path)
+				}
+			}
+			dest.SetString(path)
 		}
-		if ctx.Value.Set && ctx.Value.Target.Type() == originalType {
-			// early return to avoid checking extra dirs that may not exist;
-			// this hack only works because the value provided on the cli is
-			// checked before the default value is checked (if default is set).
-			return nil
-		}
-
-		path = ExpandPath(path)
-		stat, err := os.Stat(path)
-		if err != nil {
-			return err
-		}
-		if !stat.IsDir() {
-			return fmt.Errorf("%q exists but is not a directory", path)
-		}
-		target.SetString(path)
+		*ctx.Scan = scan
 		return nil
 	}
 }
