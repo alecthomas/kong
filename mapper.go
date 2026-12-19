@@ -494,6 +494,10 @@ func mapDecoder(r *Registry) MapperFunc {
 			default:
 				return fmt.Errorf("invalid map value %q (of type %T)", t, t.Value)
 			}
+		} else if v, ok := ctx.Scan.Peek().Value.(map[string]any); ok {
+			// A resolver, such as the JSON resolver, supplied an object for a positional.
+			ctx.Scan.Pop()
+			return jsonTranscode(v, target.Addr().Interface())
 		} else {
 			tokens := ctx.Scan.PopWhile(func(t Token) bool { return t.IsValue() })
 			childScanner = ScanFromTokens(tokens...)
@@ -571,6 +575,10 @@ func sliceDecoder(r *Registry) MapperFunc {
 				v = []any{v}
 				return jsonTranscode(v, target.Addr().Interface())
 			}
+		} else if v, ok := ctx.Scan.Peek().Value.([]any); ok {
+			// A resolver, such as the JSON resolver, supplied an array for a positional.
+			ctx.Scan.Pop()
+			return jsonTranscode(v, target.Addr().Interface())
 		} else {
 			tokens := ctx.Scan.PopWhile(func(t Token) bool { return t.IsValue() })
 			childScanner = ScanFromTokens(tokens...)

@@ -592,6 +592,36 @@ func TestJSONResolvesPositional(t *testing.T) {
 	assert.Equal(t, "command-line", cli.Run.Name)
 }
 
+func TestJSONResolvesSliceAndMapPositionals(t *testing.T) {
+	var cli struct {
+		Tag struct {
+			Names []string `arg:"" optional:""`
+		} `cmd:""`
+		Label struct {
+			Labels map[string]int `arg:"" optional:""`
+		} `cmd:""`
+	}
+	resolver, err := kong.JSON(strings.NewReader(`{"names":["one","two"],"labels":{"a":1,"b":2}}`))
+	assert.NoError(t, err)
+	parser := mustNew(t, &cli, kong.Resolvers(resolver))
+
+	_, err = parser.Parse([]string{"tag"})
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"one", "two"}, cli.Tag.Names)
+
+	_, err = parser.Parse([]string{"tag", "three"})
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"three"}, cli.Tag.Names)
+
+	_, err = parser.Parse([]string{"label"})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]int{"a": 1, "b": 2}, cli.Label.Labels)
+
+	_, err = parser.Parse([]string{"label", "c=3"})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]int{"c": 3}, cli.Label.Labels)
+}
+
 type testUppercaseMapper struct{}
 
 func (testUppercaseMapper) Decode(ctx *kong.DecodeContext, target reflect.Value) error {
