@@ -116,6 +116,23 @@ func TestTimeMapper(t *testing.T) {
 	assert.Equal(t, expected, cli.Flag)
 }
 
+func TestTimeMapperTypedResolver(t *testing.T) {
+	var cli struct {
+		Start time.Time `format:"2006-01-02"`
+	}
+	start := time.Date(2025, time.May, 4, 12, 30, 0, 123, time.FixedZone("local", 7200))
+	resolver := kong.ResolverFunc(func(_ *kong.Context, _ *kong.Path, flag *kong.Flag) (any, error) {
+		if flag.Name == "start" {
+			return start, nil
+		}
+		return nil, nil
+	})
+	k := mustNew(t, &cli, kong.Resolvers(resolver))
+	_, err := k.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, start, cli.Start)
+}
+
 func TestDurationMapper(t *testing.T) {
 	var cli struct {
 		Flag time.Duration
