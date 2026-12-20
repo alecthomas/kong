@@ -1241,7 +1241,9 @@ func checkMissingFlags(flags []*Flag) error {
 	andGroupRequired := getRequiredAndGroupMap(flags)
 	for _, flag := range flags {
 		for _, and := range flag.And {
-			flag.Required = andGroupRequired[and]
+			if andGroupRequired[and] {
+				flag.Required = true
+			}
 		}
 		groups := flagChoiceGroups(flag)
 		if flag.Set {
@@ -1263,7 +1265,9 @@ func checkMissingFlags(flags []*Flag) error {
 				choiceGroups[group] = append(choiceGroups[group], flag.Summary())
 			}
 			for _, and := range flag.And {
-				andGroup[and] = append(andGroup[and], flag.Summary())
+				if andGroupRequired[and] {
+					andGroup[and] = append(andGroup[and], flag.Summary())
+				}
 			}
 		} else {
 			missing = append(missing, flag.Summary())
