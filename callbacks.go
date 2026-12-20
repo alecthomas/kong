@@ -275,6 +275,10 @@ func callAnyFunction(f reflect.Value, bindings bindings) (out []any, err error) 
 		}
 
 		val := reflect.ValueOf(argv[0])
+		if !val.IsValid() {
+			// A provider returned a nil interface value.
+			val = reflect.Zero(pt)
+		}
 		binding.Set(val)
 		in = append(in, val)
 	}
