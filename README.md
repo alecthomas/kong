@@ -258,6 +258,12 @@ In addition to values bound with the `kong.Bind(...)` option, any values
 passed through to `kong.Context.Run(...)` are also bindable to the target's
 `Run()` arguments.
 
+A `Run` method can request a `context.Context` argument. Kong shares one context across the
+command hierarchy and cancels it when `Context.Run` returns. To use a caller-owned context,
+bind it with `kong.BindFor[context.Context](runCtx)` or
+`parsed.BindTo(runCtx, (*context.Context)(nil))`. That context retains its original deadline and
+cancellation behavior.
+
 Finally, hooks can also contribute bindings via `kong.Context.Bind()` and `kong.Context.BindTo()`.
 
 There's a full example emulating part of the Docker CLI [here](https://github.com/alecthomas/kong/tree/master/_examples/docker).
