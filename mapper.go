@@ -360,8 +360,16 @@ func timeDecoder() MapperFunc {
 		if ctx.Value.Format != "" {
 			format = ctx.Value.Format
 		}
+		token, err := ctx.Scan.PopValue("time")
+		if err != nil {
+			return err
+		}
+		if v, ok := token.Value.(time.Time); ok {
+			target.Set(reflect.ValueOf(v))
+			return nil
+		}
 		var value string
-		if err := ctx.Scan.PopValueInto("time", &value); err != nil {
+		if err := jsonTranscode(token.Value, &value); err != nil {
 			return err
 		}
 		t, err := time.Parse(format, value)
