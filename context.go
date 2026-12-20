@@ -587,22 +587,24 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 		case ShortFlagTailToken:
 			c.replaceFront(splitShortFlag(token.String())...)
 
-		case FlagToken:
-			if err := c.parseFlag(flags, token.String()); err != nil {
-				if isUnknownFlagError(err) && positional < len(node.Positional) && node.Positional[positional].PassthroughMode == PassThroughModeAll {
-					c.replaceFront(Token{Value: token.String(), Type: PositionalArgumentToken})
-				} else {
+		case FlagToken, ShortFlagToken:
+			arg := token.String()
+			if err := c.parseFlag(flags, arg); err != nil {
+				if !isUnknownFlagError(err) || positional >= len(node.Positional) || node.Positional[positional].PassthroughMode != PassThroughModeAll {
 					return err
 				}
-			}
-
-		case ShortFlagToken:
-			if err := c.parseFlag(flags, token.String()); err != nil {
-				if isUnknownFlagError(err) && positional < len(node.Positional) && node.Positional[positional].PassthroughMode == PassThroughModeAll {
-					c.replaceFront(Token{Value: token.String(), Type: PositionalArgumentToken})
-				} else {
-					return err
+				// Rejoin any attached value or short flag tail from the same argument.
+				_, index := c.scan.popArg()
+				switch c.scan.Peek().Type {
+				case FlagValueToken:
+					value, _ := c.scan.popArg()
+					arg += "=" + value.String()
+				case ShortFlagTailToken:
+					tail, _ := c.scan.popArg()
+					arg += tail.String()
+				default:
 				}
+				c.scan.pushArg(Token{Value: arg, Type: PositionalArgumentToken}, index)
 			}
 
 		case FlagValueToken:
