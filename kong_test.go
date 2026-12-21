@@ -2081,6 +2081,26 @@ func TestValidateArg(t *testing.T) {
 	assert.EqualError(t, err, "<arg>: flag error")
 }
 
+type validateFieldBeforeCommand struct {
+	Flag   validateFlag
+	called bool
+}
+
+func (v *validateFieldBeforeCommand) Validate() error {
+	v.called = true
+	return errors.New("command error")
+}
+
+func TestValidateFlagBeforeCommand(t *testing.T) {
+	cli := struct {
+		Cmd validateFieldBeforeCommand `cmd:""`
+	}{}
+	p := mustNew(t, &cli)
+	_, err := p.Parse([]string{"cmd", "--flag=one"})
+	assert.EqualError(t, err, "--flag: flag error")
+	assert.False(t, cli.Cmd.called)
+}
+
 type extendedValidateFlag string
 
 func (v *extendedValidateFlag) Validate(kctx *kong.Context) error { return errors.New("flag error") }
