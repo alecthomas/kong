@@ -769,3 +769,14 @@ func TestValidatingResolverErrors(t *testing.T) {
 	_, err := mustNew(t, &cli, kong.Resolvers(resolver)).Parse(nil)
 	assert.EqualError(t, err, "invalid")
 }
+
+func TestJSONCamelCaseKeyWithUnicodeInitial(t *testing.T) {
+	var cli struct {
+		Mode string `name:"été-mode"`
+	}
+	resolver, err := kong.JSON(strings.NewReader(`{"étéMode": "local"}`))
+	assert.NoError(t, err)
+	_, err = mustNew(t, &cli, kong.Resolvers(resolver)).Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "local", cli.Mode)
+}
