@@ -30,10 +30,34 @@ func (c ConfigFlag) BeforeResolve(kong *Kong, ctx *Context, trace *Path) error {
 type VersionFlag bool
 
 // BeforeReset writes the version variable and terminates with a 0 exit status.
-func (v VersionFlag) BeforeReset(app *Kong, vars Vars) error {
+//
+// Nothing is written if the flag is false, eg. --version=false.
+func (v VersionFlag) BeforeReset(app *Kong, vars Vars, ctx *Context, trace *Path) error {
+	if !versionFlagEnabled(ctx, trace) {
+		return nil
+	}
 	fmt.Fprintln(app.Stdout, vars["version"])
 	app.Exit(0)
 	return nil
+}
+
+// versionFlagEnabled reports whether the VersionFlag that triggered a
+// BeforeReset hook is true. The target is not set yet at that point, so the
+// value parsed from the command line, or else the default, is checked.
+func versionFlagEnabled(ctx *Context, trace *Path) bool {
+	flag := trace.Flag
+	if flag == nil {
+		// The hook was promoted to a command or argument node.
+		return true
+	}
+	if value, ok := ctx.values[flag.Value]; ok && value.Kind() == reflect.Bool {
+		return value.Bool()
+	}
+	if flag.HasDefault {
+		enabled, err := parseBoolToken(Token{Value: flag.Default})
+		return err == nil && enabled
+	}
+	return true
 }
 
 // ChangeDirFlag changes the current working directory to a path specified by a flag

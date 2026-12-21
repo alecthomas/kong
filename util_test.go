@@ -70,6 +70,42 @@ func TestVersionFlag(t *testing.T) {
 	assert.Equal(t, 0, called)
 }
 
+func TestVersionFlagFalse(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		args    []string
+		printed bool
+	}{
+		{name: "Explicit", args: []string{"--version"}, printed: true},
+		{name: "ExplicitTrue", args: []string{"--version=true"}, printed: true},
+		{name: "ExplicitFalse", args: []string{"--version=false"}},
+		{name: "ExplicitZero", args: []string{"--version=0"}},
+		{name: "Negated", args: []string{"--no-version"}},
+		{name: "DefaultFalse", args: []string{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var cli struct {
+				Version VersionFlag `negatable:"" default:"false"`
+			}
+			out := &strings.Builder{}
+			var exits []int
+			parser := Must(&cli, Vars{"version": "1.2.3"}, Writers(out, out), Exit(func(code int) {
+				exits = append(exits, code)
+			}))
+			_, err := parser.Parse(test.args)
+			assert.NoError(t, err)
+			if test.printed {
+				assert.Equal(t, "1.2.3\n", out.String())
+				assert.Equal(t, []int{0}, exits)
+			} else {
+				assert.Equal(t, "", out.String())
+				assert.Equal(t, 0, len(exits))
+				assert.False(t, bool(cli.Version))
+			}
+		})
+	}
+}
+
 func TestVersionFlagFromEnvironment(t *testing.T) {
 	for _, test := range []struct {
 		name  string
