@@ -360,6 +360,85 @@ func TestCounter(t *testing.T) {
 	assert.Equal(t, 5., cli.Float)
 }
 
+func TestCounterRejectsOutOfRangeValue(t *testing.T) {
+	t.Run("Int", func(t *testing.T) {
+		var cli struct {
+			Count int8 `type:"counter"`
+		}
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{"--count=200"})
+		assert.Error(t, err)
+		assert.Equal(t, int8(0), cli.Count)
+	})
+	t.Run("Uint", func(t *testing.T) {
+		var cli struct {
+			Count uint8 `type:"counter"`
+		}
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{"--count=300"})
+		assert.Error(t, err)
+		assert.Equal(t, uint8(0), cli.Count)
+	})
+	t.Run("NegativeUint", func(t *testing.T) {
+		var cli struct {
+			Count uint8 `type:"counter"`
+		}
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{"--count=-3"})
+		assert.Error(t, err)
+		assert.Equal(t, uint8(0), cli.Count)
+	})
+	t.Run("ResolverUint64AboveMaxInt64", func(t *testing.T) {
+		for _, value := range []uint64{1 << 63, math.MaxUint64} {
+			var cli struct {
+				Count uint64 `type:"counter"`
+			}
+			resolver := kong.ResolverFunc(func(_ *kong.Context, _ *kong.Path, flag *kong.Flag) (any, error) {
+				if flag.Name == "count" {
+					return value, nil
+				}
+				return nil, nil
+			})
+			p := mustNew(t, &cli, kong.Resolvers(resolver))
+			_, err := p.Parse(nil)
+			assert.NoError(t, err)
+			assert.Equal(t, value, cli.Count)
+		}
+	})
+	t.Run("ResolverUint64OverflowsInt64", func(t *testing.T) {
+		var cli struct {
+			Count int64 `type:"counter"`
+		}
+		resolver := kong.ResolverFunc(func(_ *kong.Context, _ *kong.Path, flag *kong.Flag) (any, error) {
+			if flag.Name == "count" {
+				return uint64(1) << 63, nil
+			}
+			return nil, nil
+		})
+		p := mustNew(t, &cli, kong.Resolvers(resolver))
+		_, err := p.Parse(nil)
+		assert.Error(t, err)
+	})
+	t.Run("MaxUint64String", func(t *testing.T) {
+		var cli struct {
+			Count uint64 `type:"counter"`
+		}
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{"--count=18446744073709551615"})
+		assert.NoError(t, err)
+		assert.Equal(t, uint64(math.MaxUint64), cli.Count)
+	})
+	t.Run("InRange", func(t *testing.T) {
+		var cli struct {
+			Count int8 `type:"counter"`
+		}
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{"--count=100"})
+		assert.NoError(t, err)
+		assert.Equal(t, int8(100), cli.Count)
+	})
+}
+
 func TestNumbers(t *testing.T) {
 	type CLI struct {
 		F32 float32
