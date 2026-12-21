@@ -1324,6 +1324,49 @@ func TestXor(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestXorPositional(t *testing.T) {
+	var cli struct {
+		Defaults bool   `xor:"source"`
+		Foo      string `arg:"" xor:"source"`
+		Bar      string `arg:"" xor:"source"`
+	}
+	p := mustNew(t, &cli)
+	_, err := p.Parse([]string{"--defaults"})
+	assert.NoError(t, err)
+
+	p = mustNew(t, &cli)
+	_, err = p.Parse([]string{"foo", "bar"})
+	assert.NoError(t, err)
+	assert.Equal(t, "foo", cli.Foo)
+	assert.Equal(t, "bar", cli.Bar)
+
+	p = mustNew(t, &cli)
+	_, err = p.Parse([]string{"--defaults", "foo", "bar"})
+	assert.EqualError(t, err, "--defaults and <foo> can't be used together")
+
+	p = mustNew(t, &cli)
+	_, err = p.Parse([]string{})
+	assert.Error(t, err)
+}
+
+func TestXorRequiredFlagWithPositional(t *testing.T) {
+	var cli struct {
+		Defaults bool   `xor:"source" required:""`
+		Foo      string `arg:"" optional:"" xor:"source"`
+	}
+	p := mustNew(t, &cli)
+	_, err := p.Parse([]string{"foo"})
+	assert.NoError(t, err)
+
+	p = mustNew(t, &cli)
+	_, err = p.Parse([]string{"--defaults"})
+	assert.NoError(t, err)
+
+	p = mustNew(t, &cli)
+	_, err = p.Parse([]string{"--defaults", "foo"})
+	assert.EqualError(t, err, "--defaults and <foo> can't be used together")
+}
+
 func TestAnd(t *testing.T) {
 	var cli struct {
 		Hello bool   `and:"another"`
