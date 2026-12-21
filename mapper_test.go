@@ -291,6 +291,8 @@ func TestFileContentFlag(t *testing.T) {
 	_, err = mustNew(t, &cli).Parse([]string{"--file", f.Name()})
 	assert.NoError(t, err)
 	assert.Equal(t, []byte("hello world"), []byte(cli.File))
+	_, err = mustNew(t, &cli).Parse([]string{"--file", filepath.Join(t.TempDir(), "missing.txt")})
+	assert.IsError(t, err, os.ErrNotExist)
 }
 
 func TestNamedFileContentFlag(t *testing.T) {
@@ -305,6 +307,8 @@ func TestNamedFileContentFlag(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, []byte("hello world"), cli.File.Contents)
 	assert.Equal(t, f.Name(), cli.File.Filename)
+	_, err = mustNew(t, &cli).Parse([]string{"--file", filepath.Join(t.TempDir(), "missing.txt")})
+	assert.IsError(t, err, os.ErrNotExist)
 }
 
 func TestNamedSliceTypesDontHaveEllipsis(t *testing.T) {
