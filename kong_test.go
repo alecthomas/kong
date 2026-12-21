@@ -1996,6 +1996,94 @@ func TestDefaultCommandFlagsBeforeSiblingCommand(t *testing.T) {
 	}
 }
 
+func TestDefaultCommandWithArgsAfterDashDash(t *testing.T) {
+	type cliWithPassthrough struct {
+		Project string
+		Run     struct {
+			Args []string `arg:"" optional:""`
+		} `cmd:"" default:"withargs" passthrough:""`
+		Merge struct{} `cmd:"" aliases:"m"`
+	}
+
+	tests := []struct {
+		name    string
+		args    []string
+		command string
+		project string
+		runArgs []string
+	}{
+		{
+			name:    "SiblingNameWithoutDashDash",
+			args:    []string{"merge"},
+			command: "merge",
+		},
+		{
+			name:    "SiblingNameAfterDashDash",
+			args:    []string{"--", "merge"},
+			command: "run <args>",
+			runArgs: []string{"merge"},
+		},
+		{
+			name:    "SiblingNameAndFlagAfterDashDash",
+			args:    []string{"--", "merge", "--project", "x"},
+			command: "run <args>",
+			runArgs: []string{"merge", "--project", "x"},
+		},
+		{
+			name:    "SiblingAliasAfterDashDash",
+			args:    []string{"--", "m"},
+			command: "run <args>",
+			runArgs: []string{"m"},
+		},
+		{
+			name:    "RootFlagBeforeDashDash",
+			args:    []string{"--project", "foo", "--", "merge"},
+			command: "run <args>",
+			project: "foo",
+			runArgs: []string{"merge"},
+		},
+		{
+			name:    "OnlyDashDash",
+			args:    []string{"--"},
+			command: "run",
+		},
+		{
+			name:    "PreservesSecondDashDash",
+			args:    []string{"--", "merge", "--", "ok"},
+			command: "run <args>",
+			runArgs: []string{"merge", "--", "ok"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var actual cliWithPassthrough
+			p := mustNew(t, &actual)
+			ctx, err := p.Parse(test.args)
+			assert.NoError(t, err)
+			assert.Equal(t, test.command, ctx.Command())
+			assert.Equal(t, test.project, actual.Project)
+			assert.Equal(t, test.runArgs, actual.Run.Args)
+		})
+	}
+
+	t.Run("NonPassthroughDefaultWithArgsAndFlags", func(t *testing.T) {
+		var actual struct {
+			Run struct {
+				Flag string
+				Args []string `arg:"" optional:""`
+			} `cmd:"" default:"withargs"`
+			Merge struct{} `cmd:""`
+		}
+		p := mustNew(t, &actual)
+		ctx, err := p.Parse([]string{"--flag=bar", "--", "merge", "--flag=baz"})
+		assert.NoError(t, err)
+		assert.Equal(t, "run <args>", ctx.Command())
+		assert.Equal(t, "bar", actual.Run.Flag)
+		assert.Equal(t, []string{"merge", "--flag=baz"}, actual.Run.Args)
+	})
+}
+
 func TestLoneHpyhen(t *testing.T) {
 	var cli struct {
 		Flag string

@@ -526,6 +526,7 @@ func splitShortFlag(v string) []Token {
 //nolint:maintidx
 func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 	positional := 0
+	endOfFlags := false
 	node.Active = true
 
 	flags := []*Flag{}
@@ -559,6 +560,7 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 
 				// Indicates end of parsing. All remaining arguments are treated as positional arguments only.
 				case v == "--":
+					endOfFlags = true
 					c.endParsing()
 
 					// Pop the -- token unless the next positional argument accepts passthrough arguments.
@@ -637,6 +639,10 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 				break
 			}
 
+			if endOfFlags && node.DefaultCmd != nil && node.DefaultCmd.Tag.Default == "withargs" {
+				return c.selectDefaultWithArgs(node)
+			}
+
 			// Assign token value to a branch name if tagged as an alias
 			// An alias will be ignored in the case of an existing command
 			cmds := make(map[string]bool)
@@ -699,13 +705,7 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 			// If there is a default command that allows args and nothing else
 			// matches, take the branch of the default command
 			if node.DefaultCmd != nil && node.DefaultCmd.Tag.Default == "withargs" {
-				c.Path = append(c.Path, &Path{
-					Parent:    node,
-					Command:   node.DefaultCmd,
-					Flags:     node.DefaultCmd.Flags,
-					remainder: c.scan.PeekAll(),
-				})
-				return c.trace(node.DefaultCmd)
+				return c.selectDefaultWithArgs(node)
 			}
 
 			return findPotentialCandidates(token.String(), candidates, "unexpected argument %s", token)
@@ -714,6 +714,16 @@ func (c *Context) trace(node *Node) (err error) { //nolint: gocyclo
 		}
 	}
 	return c.maybeSelectDefault(flags, node)
+}
+
+func (c *Context) selectDefaultWithArgs(node *Node) error {
+	c.Path = append(c.Path, &Path{
+		Parent:    node,
+		Command:   node.DefaultCmd,
+		Flags:     node.DefaultCmd.Flags,
+		remainder: c.scan.PeekAll(),
+	})
+	return c.trace(node.DefaultCmd)
 }
 
 // checkDefaultCmdFlags rejects flags that were parsed into node's "withargs"
