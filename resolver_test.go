@@ -769,3 +769,16 @@ func TestValidatingResolverErrors(t *testing.T) {
 	_, err := mustNew(t, &cli, kong.Resolvers(resolver)).Parse(nil)
 	assert.EqualError(t, err, "invalid")
 }
+
+func TestJSONCamelCaseKeyWithMultibyteInitial(t *testing.T) {
+	var cli struct {
+		Vital string `name:"élan-vital"`
+	}
+	r, err := kong.JSON(strings.NewReader(`{"élanVital": "ok"}`))
+	assert.NoError(t, err)
+
+	parser := mustNew(t, &cli, kong.Resolvers(r))
+	_, err = parser.Parse([]string{})
+	assert.NoError(t, err)
+	assert.Equal(t, "ok", cli.Vital)
+}
