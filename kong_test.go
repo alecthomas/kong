@@ -1514,6 +1514,121 @@ func TestAndRequiredMany(t *testing.T) {
 	assert.EqualError(t, err, "missing flags: --one and --two")
 }
 
+func TestXorAndRequired(t *testing.T) {
+	t.Run("SingleRequiredOnXor", func(t *testing.T) {
+		var cli struct {
+			Hello string `xor:"hello" required:""`
+			One   string `xor:"hello" and:"two"`
+			Two   string `and:"two"`
+		}
+
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{})
+		assert.EqualError(t, err, "missing flags: --hello=STRING or --one=STRING, --one=STRING and --two=STRING")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--one=valOne"})
+		assert.EqualError(t, err, "--one and --two must be used together")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--two=valTwo"})
+		assert.EqualError(t, err, "--one and --two must be used together")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--hello=valHello", "--one=valOne"})
+		assert.EqualError(t, err, "--hello and --one can't be used together, --one and --two must be used together")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--hello=valHello", "--two=valTwo"})
+		assert.EqualError(t, err, "--one and --two must be used together")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--hello=valHello", "--one=valOne", "--two=valTwo"})
+		assert.EqualError(t, err, "--hello and --one can't be used together")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--hello=valHello"})
+		assert.NoError(t, err)
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--one=valOne", "--two=valTwo"})
+		assert.NoError(t, err)
+	})
+
+	t.Run("AllRequired", func(t *testing.T) {
+		var cli struct {
+			Hello string `required:"" xor:"hello"`
+			One   string `required:"" xor:"hello" and:"two"`
+			Two   string `required:"" and:"two"`
+		}
+
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{})
+		assert.EqualError(t, err, "missing flags: --hello=STRING or --one=STRING, --one=STRING and --two=STRING")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--one=valOne"})
+		assert.EqualError(t, err, "--one and --two must be used together")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--two=valTwo"})
+		assert.EqualError(t, err, "--one and --two must be used together")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--hello=valHello", "--one=valOne"})
+		assert.EqualError(t, err, "--hello and --one can't be used together, --one and --two must be used together")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--hello=valHello", "--two=valTwo"})
+		assert.EqualError(t, err, "--one and --two must be used together")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--hello=valHello", "--one=valOne", "--two=valTwo"})
+		assert.EqualError(t, err, "--hello and --one can't be used together")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--hello=valHello"})
+		assert.NoError(t, err)
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--one=valOne", "--two=valTwo"})
+		assert.NoError(t, err)
+	})
+
+	t.Run("IndependentRequiredAndGroupUnaffected", func(t *testing.T) {
+		var cli struct {
+			Hello string `required:"" xor:"hello"`
+			One   string `xor:"hello" and:"two"`
+			Two   string `and:"two"`
+			Other string `required:""`
+		}
+
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{"--hello=valHello"})
+		assert.EqualError(t, err, "missing flags: --other=STRING")
+	})
+
+	t.Run("SingleRequiredLastWinsAndAnd", func(t *testing.T) {
+		var cli struct {
+			Hello string `lastwins:"hello" required:""`
+			One   string `lastwins:"hello" and:"two"`
+			Two   string `and:"two"`
+		}
+
+		p := mustNew(t, &cli)
+		_, err := p.Parse([]string{})
+		assert.EqualError(t, err, "missing flags: --hello=STRING or --one=STRING, --one=STRING and --two=STRING")
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--hello=valHello"})
+		assert.NoError(t, err)
+
+		p = mustNew(t, &cli)
+		_, err = p.Parse([]string{"--two=valTwo"})
+		assert.EqualError(t, err, "--one and --two must be used together")
+	})
+}
+
 func TestLastWins(t *testing.T) {
 	type CLI struct {
 		Once  bool `lastwins:"mode" short:"o" aliases:"single"`
