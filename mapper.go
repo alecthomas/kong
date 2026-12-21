@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/bits"
 	"net/url"
 	"os"
@@ -806,40 +807,11 @@ func counterMapper() MapperFunc {
 			if err != nil {
 				return err
 			}
-			var n int64
-			switch v := t.Value.(type) {
-			case string:
-				n, err = strconv.ParseInt(v, 10, 64)
-				if err != nil {
-					return fmt.Errorf("expected a counter but got %q (%T)", t, t.Value)
-				}
-
-			case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-				n = reflect.ValueOf(v).Convert(reflect.TypeOf(int64(0))).Int()
-
-			default:
-				return fmt.Errorf("expected a counter but got %q (%T)", t, t.Value)
+			n, u, unsigned, err := parseCounterValue(t)
+			if err != nil {
+				return err
 			}
-
-			// Assign by the target's kind, like the increment path below, so a
-			// counter declared as a uint or float field doesn't panic.
-			switch target.Kind() {
-			case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-				if target.OverflowInt(n) {
-					return fmt.Errorf("counter value %d overflows %s", n, target.Type())
-				}
-				target.SetInt(n)
-			case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-				if n < 0 || target.OverflowUint(uint64(n)) {
-					return fmt.Errorf("counter value %d overflows %s", n, target.Type())
-				}
-				target.SetUint(uint64(n))
-			case reflect.Float32, reflect.Float64:
-				target.SetFloat(float64(n))
-			default:
-				return fmt.Errorf("type:\"counter\" must be used with a numeric field")
-			}
-			return nil
+			return setCounterValue(target, n, u, unsigned)
 		}
 
 		switch target.Kind() {
@@ -857,6 +829,63 @@ func counterMapper() MapperFunc {
 		}
 		return nil
 	}
+}
+
+// parseCounterValue returns an explicit counter value as int64, or as uint64
+// when it is unsigned, so values above MaxInt64 are not read as negative.
+func parseCounterValue(t Token) (n int64, u uint64, unsigned bool, err error) {
+	switch v := t.Value.(type) {
+	case string:
+		if n, err = strconv.ParseInt(v, 10, 64); err == nil {
+			return n, 0, false, nil
+		}
+		if u, err = strconv.ParseUint(v, 10, 64); err == nil {
+			return 0, u, true, nil
+		}
+	case int, int8, int16, int32, int64:
+		return reflect.ValueOf(v).Int(), 0, false, nil
+	case uint, uint8, uint16, uint32, uint64:
+		return 0, reflect.ValueOf(v).Uint(), true, nil
+	}
+	return 0, 0, false, fmt.Errorf("expected a counter but got %q (%T)", t, t.Value)
+}
+
+// setCounterValue assigns an explicit counter value by the target's kind, like
+// the increment path, so a uint or float counter doesn't panic.
+func setCounterValue(target reflect.Value, n int64, u uint64, unsigned bool) error {
+	switch target.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		if unsigned {
+			if u > math.MaxInt64 {
+				return fmt.Errorf("counter value %d overflows %s", u, target.Type())
+			}
+			n = int64(u)
+		}
+		if target.OverflowInt(n) {
+			return fmt.Errorf("counter value %d overflows %s", n, target.Type())
+		}
+		target.SetInt(n)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if !unsigned {
+			if n < 0 {
+				return fmt.Errorf("counter value %d overflows %s", n, target.Type())
+			}
+			u = uint64(n)
+		}
+		if target.OverflowUint(u) {
+			return fmt.Errorf("counter value %d overflows %s", u, target.Type())
+		}
+		target.SetUint(u)
+	case reflect.Float32, reflect.Float64:
+		if unsigned {
+			target.SetFloat(float64(u))
+		} else {
+			target.SetFloat(float64(n))
+		}
+	default:
+		return fmt.Errorf("type:\"counter\" must be used with a numeric field")
+	}
+	return nil
 }
 
 func urlMapper() MapperFunc {
