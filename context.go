@@ -1234,50 +1234,66 @@ func flagChoiceGroups(flag *Flag) []choiceGroup {
 	return groups
 }
 
-func checkMissingFlags(flags []*Flag) error {
+func collectSetFlagGroups(flags []*Flag) (map[choiceGroup]bool, map[string]bool) {
 	choiceGroupSet := map[choiceGroup]bool{}
-	choiceGroups := map[choiceGroup][]string{}
 	andGroupSet := map[string]bool{}
-	andGroup := map[string][]string{}
-	missing := []string{}
-	andGroupRequired := getRequiredAndGroupMap(flags)
 	for _, flag := range flags {
-		for _, and := range flag.And {
-			flag.Required = andGroupRequired[and]
-		}
-		groups := flagChoiceGroups(flag)
-		if flag.Set {
-			for _, group := range groups {
-				choiceGroupSet[group] = true
-			}
-			for _, and := range flag.And {
-				andGroupSet[and] = true
-			}
-		}
-		if !flag.Required || flag.Set {
+		if !flag.Set {
 			continue
 		}
-		if len(groups) > 0 || len(flag.And) > 0 {
-			for _, group := range groups {
-				if choiceGroupSet[group] {
-					continue
-				}
-				choiceGroups[group] = append(choiceGroups[group], flag.Summary())
+		for _, group := range flagChoiceGroups(flag) {
+			choiceGroupSet[group] = true
+		}
+		for _, and := range flag.And {
+			andGroupSet[and] = true
+		}
+	}
+	return choiceGroupSet, andGroupSet
+}
+
+func checkMissingFlags(flags []*Flag) error {
+	required := propagateRequiredFlags(flags)
+	choiceGroupSet, andGroupSet := collectSetFlagGroups(flags)
+	choiceGroups := map[choiceGroup][]string{}
+	choiceGroupDeferredToAnd := map[choiceGroup]bool{}
+	andGroupExcluded := map[string]bool{}
+	andGroup := map[string][]string{}
+	missing := []string{}
+
+	for _, flag := range flags {
+		if !required[flag] || flag.Set {
+			continue
+		}
+		groups := flagChoiceGroups(flag)
+		excludedByChoice := false
+		for _, group := range groups {
+			if choiceGroupSet[group] {
+				excludedByChoice = true
+				continue
 			}
-			for _, and := range flag.And {
-				andGroup[and] = append(andGroup[and], flag.Summary())
+			if hasSetAndGroup(flag.And, andGroupSet) {
+				choiceGroupDeferredToAnd[group] = true
 			}
-		} else {
+			choiceGroups[group] = append(choiceGroups[group], flag.Summary())
+		}
+		for _, and := range flag.And {
+			if excludedByChoice {
+				andGroupExcluded[and] = true
+				continue
+			}
+			andGroup[and] = append(andGroup[and], flag.Summary())
+		}
+		if len(groups) == 0 && len(flag.And) == 0 {
 			missing = append(missing, flag.Summary())
 		}
 	}
 	for group, flags := range choiceGroups {
-		if !choiceGroupSet[group] && len(flags) > 1 {
+		if !choiceGroupSet[group] && !choiceGroupDeferredToAnd[group] && len(flags) > 1 {
 			missing = append(missing, strings.Join(flags, " or "))
 		}
 	}
-	for _, flags := range andGroup {
-		if len(flags) > 1 {
+	for and, flags := range andGroup {
+		if !andGroupExcluded[and] && len(flags) > 1 {
 			missing = append(missing, strings.Join(flags, " and "))
 		}
 	}
@@ -1291,16 +1307,69 @@ func checkMissingFlags(flags []*Flag) error {
 	return fmt.Errorf("missing flags: %s", strings.Join(missing, ", "))
 }
 
-func getRequiredAndGroupMap(flags []*Flag) map[string]bool {
-	andGroupRequired := map[string]bool{}
-	for _, flag := range flags {
-		for _, and := range flag.And {
-			if flag.Required {
-				andGroupRequired[and] = true
-			}
+func hasSetAndGroup(ands []string, andGroupSet map[string]bool) bool {
+	for _, and := range ands {
+		if andGroupSet[and] {
+			return true
 		}
 	}
-	return andGroupRequired
+	return false
+}
+
+func propagateRequiredFlags(flags []*Flag) map[*Flag]bool {
+	required := map[*Flag]bool{}
+	for _, flag := range flags {
+		if flag.Required {
+			required[flag] = true
+		}
+	}
+	choiceGroupRequired := map[choiceGroup]bool{}
+	andGroupRequired := map[string]bool{}
+	for {
+		changed := false
+		for _, flag := range flags {
+			if !required[flag] {
+				continue
+			}
+			for _, group := range flagChoiceGroups(flag) {
+				if !choiceGroupRequired[group] {
+					choiceGroupRequired[group] = true
+					changed = true
+				}
+			}
+			for _, and := range flag.And {
+				if !andGroupRequired[and] {
+					andGroupRequired[and] = true
+					changed = true
+				}
+			}
+		}
+		for _, flag := range flags {
+			if required[flag] {
+				continue
+			}
+			for _, group := range flagChoiceGroups(flag) {
+				if choiceGroupRequired[group] {
+					required[flag] = true
+					changed = true
+					break
+				}
+			}
+			if required[flag] {
+				continue
+			}
+			for _, and := range flag.And {
+				if andGroupRequired[and] {
+					required[flag] = true
+					changed = true
+					break
+				}
+			}
+		}
+		if !changed {
+			return required
+		}
+	}
 }
 
 func checkMissingChildren(node *Node) error {
