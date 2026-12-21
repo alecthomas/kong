@@ -450,6 +450,15 @@ func (c *Context) Reset() error {
 		if !ok {
 			return next(nil)
 		}
+		if !selected[value] && value.Tag.Type != "" {
+			// A named mapper is user code, so do not decode defaults for
+			// commands outside the selected path. Plain defaults are still
+			// populated for the whole grammar, as before.
+			value.Target.Set(reflect.Zero(value.Target.Type()))
+			value.Set = false
+			c.setOrigin(value, Origin{})
+			return next(nil)
+		}
 		origin, err := value.reset()
 		if err != nil && !selected[value] {
 			// Defaults on commands outside the selected path must not fail this parse.

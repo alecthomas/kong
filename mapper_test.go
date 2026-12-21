@@ -89,6 +89,34 @@ func TestNamedMapper(t *testing.T) {
 	assert.Equal(t, "MOO", cli.Flag)
 }
 
+func TestNamedMapperDefaultsOnlyForSelectedCommand(t *testing.T) {
+	var cli struct {
+		CmdA struct {
+			Val string `optional:"" type:"mytype" default:"foo"`
+		} `cmd:""`
+		CmdB struct {
+			Val string `optional:"" type:"mytype" default:"bar"`
+		} `cmd:""`
+	}
+	defaults := []string{}
+	k := mustNew(t, &cli, kong.NamedMapper("mytype", kong.MapperFunc(
+		func(ctx *kong.DecodeContext, target reflect.Value) error {
+			var val string
+			if err := ctx.Scan.PopValueInto("val", &val); err != nil {
+				return err
+			}
+			defaults = append(defaults, val)
+			target.SetString(val)
+			return nil
+		},
+	)))
+	_, err := k.Parse([]string{"cmd-a"})
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"foo"}, defaults)
+	assert.Equal(t, "foo", cli.CmdA.Val)
+	assert.Equal(t, "", cli.CmdB.Val)
+}
+
 type testMooMapper struct {
 	text string
 }
