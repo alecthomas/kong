@@ -30,6 +30,32 @@ func mustNew(t *testing.T, cli any, options ...kong.Option) *kong.Kong {
 	return parser
 }
 
+func TestDeprecatedCLIElements(t *testing.T) {
+	var cli struct {
+		Old    []string `deprecated:"Use --new instead."`
+		New    string
+		Legacy struct {
+			Id string `arg:"" deprecated:"Use lookup instead."`
+		} `cmd:"" aliases:"compat" deprecated:"Use lookup instead."`
+		Lookup struct{} `cmd:""`
+	}
+	var out, stderr bytes.Buffer
+	parser := mustNew(t, &cli, kong.Writers(&out, &stderr))
+	_, err := parser.Parse([]string{"--old=a", "--old=b", "compat", "record"})
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"a", "b"}, cli.Old)
+	assert.Equal(t, "record", cli.Legacy.Id)
+	assert.Equal(t, "test: warning: --old is deprecated. Use --new instead.\n"+
+		"test: warning: legacy (compat) is deprecated. Use lookup instead.\n"+
+		"test: warning: <id> is deprecated. Use lookup instead.\n", stderr.String())
+	assert.Equal(t, "", out.String())
+
+	stderr.Reset()
+	_, err = parser.Parse([]string{"--new=a", "lookup"})
+	assert.NoError(t, err)
+	assert.Equal(t, "", stderr.String())
+}
+
 func TestPositionalArguments(t *testing.T) {
 	var cli struct {
 		User struct {
