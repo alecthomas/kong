@@ -118,7 +118,7 @@ func Trace(k *Kong, args []string) (*Context, error) {
 		values:        map[*Value]reflect.Value{},
 		scan:          s,
 		bindings:      bindings{},
-		lastWinsPeers: lastWinsPeers(k.Model.Node),
+		lastWinsPeers: prepareTrace(k.Model.Node),
 	}
 	c.Error = c.trace(c.Model.Node)
 	if c.Error == nil {
@@ -183,12 +183,17 @@ func (c *Context) filterLastWins() {
 	c.Path = path
 }
 
-// lastWinsPeers maps each member of a lastwins group to the other members of
-// its group. Groups are scoped to the node their flags are declared on.
-func lastWinsPeers(node *Node) map[*Flag][]*Flag {
+// prepareTrace clears state from the previous trace and maps each lastwins
+// flag to its peers on the same node.
+func prepareTrace(node *Node) map[*Flag][]*Flag {
 	peers := map[*Flag][]*Flag{}
 	_ = Visit(node, func(v Visitable, next Next) error {
-		if n, ok := v.(*Node); ok {
+		switch n := v.(type) {
+		case *Value:
+			n.Set = false
+			n.Active = false
+		case *Node:
+			n.Active = false
 			groups := map[string][]*Flag{}
 			for _, flag := range n.Flags {
 				for _, group := range flag.LastWins {

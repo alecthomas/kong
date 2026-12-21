@@ -219,6 +219,36 @@ func TestRequiredFlag(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestParseResetsRequiredFlag(t *testing.T) {
+	var cli struct {
+		Name string `required:""`
+	}
+	p := mustNew(t, &cli)
+	_, err := p.Parse([]string{"--name=first"})
+	assert.NoError(t, err)
+	_, err = p.Parse(nil)
+	assert.EqualError(t, err, "missing flags: --name=STRING")
+}
+
+func TestParseResetsActiveCommand(t *testing.T) {
+	var cli struct {
+		Read struct {
+			File string `type:"existingfile" default:"testdata/file.txt"`
+		} `cmd:""`
+		List struct{} `cmd:""`
+	}
+	p := mustNew(t, &cli)
+	ctx, err := p.Parse([]string{"read"})
+	assert.NoError(t, err)
+	read := ctx.Selected()
+	assert.NotZero(t, cli.Read.File)
+
+	_, err = p.Parse([]string{"list"})
+	assert.NoError(t, err)
+	assert.False(t, read.Active)
+	assert.Zero(t, cli.Read.File)
+}
+
 func TestOptionalArg(t *testing.T) {
 	var cli struct {
 		Arg string `kong:"arg,optional"`
