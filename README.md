@@ -306,6 +306,24 @@ func main() {
 
 ```
 
+### Select a command by executable name
+
+Use `kong.Argv0AsFirstCommand()` to keep an old executable name when moving a
+standalone tool into a subcommand. For example, give `relaysrv` the alias
+`strelaysrv` and link the old executable name to the new binary.
+
+```go
+var cli struct {
+  Serve struct{}    `cmd:"" default:""`
+  Relaysrv struct{} `cmd:"" aliases:"strelaysrv"`
+}
+ctx := kong.Parse(&cli, kong.Argv0AsFirstCommand())
+```
+
+Running the link as `strelaysrv --help` shows help for `relaysrv`. If the
+executable basename matches no top-level command or alias, Kong parses the
+arguments normally, including any configured default command.
+
 ## Hooks: BeforeReset(), BeforeResolve(), BeforeApply(), AfterApply(), AfterRun()
 
 If a node in the CLI, or any of its embedded fields, implements a `BeforeReset(...) error`, `BeforeResolve

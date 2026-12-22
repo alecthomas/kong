@@ -164,6 +164,17 @@ func withHook(name string, fn any) Option {
 	})
 }
 
+// Argv0AsFirstCommand makes the package-level Parse function prepend the
+// executable basename to the arguments when it matches a root command name
+// or alias. It has no effect on explicit argument slices passed to
+// Kong.Parse or Trace.
+func Argv0AsFirstCommand() Option {
+	return OptionFunc(func(k *Kong) error {
+		k.argv0AsFirstCommand = true
+		return nil
+	})
+}
+
 // Name overrides the application name.
 func Name(name string) Option {
 	return PostBuild(func(k *Kong) error {
