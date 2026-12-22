@@ -68,6 +68,8 @@ type Kong struct {
 	vars            Vars
 	flagNamer       func(string) string
 
+	argv0AsFirstCommand bool
+
 	// Set temporarily by Options. These are applied after build().
 	postBuildOptions []Option
 	embedded         []embedded
