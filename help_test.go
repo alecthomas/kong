@@ -31,6 +31,22 @@ func (threeArg) Help() string {
 	return `Detailed help provided through the HelpProvider interface.`
 }
 
+func TestHelpMultibyteFlagWidth(t *testing.T) {
+	var cli struct {
+		Resume bool `name:"résumé" help:"Print summary."`
+		Detail bool `help:"Print details."`
+	}
+	var out bytes.Buffer
+	app := mustNew(t, &cli, kong.Name("test-app"), kong.Writers(&out, &out),
+		kong.Exit(func(int) { panic(true) }))
+	panicsTrue(t, func() {
+		_, err := app.Parse([]string{"--help"})
+		assert.NoError(t, err)
+	})
+	assert.Contains(t, out.String(), "--résumé    Print summary.")
+	assert.Contains(t, out.String(), "--detail    Print details.")
+}
+
 func TestHelpOptionalArgs(t *testing.T) {
 	var cli struct {
 		One string `arg:"" optional:"" help:"One optional arg."`
