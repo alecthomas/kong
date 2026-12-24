@@ -1514,6 +1514,30 @@ func TestAndRequiredMany(t *testing.T) {
 	assert.EqualError(t, err, "missing flags: --one and --two")
 }
 
+func TestAndRequiredMultipleGroups(t *testing.T) {
+	var cli struct {
+		One bool `and:"one,two"`
+		Two bool `and:"one" required:""`
+	}
+	// One stays required through group "one" even though its last group
+	// "two" is not required.
+	p := mustNew(t, &cli)
+	_, err := p.Parse([]string{})
+	assert.EqualError(t, err, "missing flags: --one and --two")
+
+	p = mustNew(t, &cli)
+	_, err = p.Parse([]string{"--one", "--two"})
+	assert.NoError(t, err)
+
+	var reversed struct {
+		One bool `and:"two,one"`
+		Two bool `and:"one" required:""`
+	}
+	p = mustNew(t, &reversed)
+	_, err = p.Parse([]string{})
+	assert.EqualError(t, err, "missing flags: --one and --two")
+}
+
 func TestLastWins(t *testing.T) {
 	type CLI struct {
 		Once  bool `lastwins:"mode" short:"o" aliases:"single"`
