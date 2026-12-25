@@ -77,3 +77,29 @@ func Benchmark_interpolateValue(b *testing.B) {
 	}
 	b.ReportAllocs()
 }
+
+func BenchmarkNodeLeaves(b *testing.B) {
+	type operation struct {
+		Name    string `arg:""`
+		Region  string
+		Profile string
+		Verbose bool
+	}
+	type resource struct {
+		Create operation `cmd:""`
+		Delete operation `cmd:""`
+		Show   operation `cmd:""`
+	}
+	var cli struct {
+		Instances resource `cmd:""`
+		Volumes   resource `cmd:""`
+		Networks  resource `cmd:""`
+	}
+	k, err := New(&cli)
+	assert.NoError(b, err)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		k.Model.Leaves(true)
+	}
+}
