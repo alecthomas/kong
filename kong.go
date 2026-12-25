@@ -263,6 +263,10 @@ func (k *Kong) interpolateValue(value *Value, vars Vars) (err error) {
 	if value.Enum, err = interpolate(value.Enum, vars, nil); err != nil {
 		return fmt.Errorf("enum value for %s: %s", value.Summary(), err)
 	}
+	// interpolate skips unchanged values, so a missing key looks like an empty default.
+	if value.HasDefault && value.Default == "" {
+		vars = vars.CloneWith(Vars{"default": ""})
+	}
 	updatedVars := map[string]string{
 		"default": value.Default,
 		"enum":    value.Enum,
