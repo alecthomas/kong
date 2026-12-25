@@ -65,8 +65,12 @@ func JSON(r io.Reader) (Resolver, error) {
 	values := map[string]any{}
 	// Capture only the bytes the decoder reads, so reading r is unchanged.
 	var input bytes.Buffer
-	err := json.NewDecoder(io.TeeReader(r, &input)).Decode(&values)
-	if err != nil {
+	decoder := json.NewDecoder(io.TeeReader(r, &input))
+	decoder.UseNumber()
+	if err := decoder.Decode(&values); err != nil {
+		return nil, err
+	}
+	if _, err := preserveJSONIntegers(values); err != nil {
 		return nil, err
 	}
 	resolver := newJSONResolver(values, input.Bytes())
@@ -74,6 +78,40 @@ func JSON(r io.Reader) (Resolver, error) {
 		resolver.file = named.Name()
 	}
 	return resolver, nil
+}
+
+// Keep the resolver's float64 values except when that would change an integer
+// literal. json.Number also preserves the literal when transcoding maps and slices.
+func preserveJSONIntegers(value any) (any, error) {
+	switch v := value.(type) {
+	case json.Number:
+		n, err := v.Float64()
+		if err != nil {
+			return nil, err
+		}
+		if (n >= 1<<53 || n <= -(1<<53)) && !strings.ContainsAny(v.String(), ".eE") &&
+			strconv.FormatFloat(n, 'f', 0, 64) != v.String() {
+			return v, nil
+		}
+		return n, nil
+	case map[string]any:
+		for key, child := range v {
+			normalized, err := preserveJSONIntegers(child)
+			if err != nil {
+				return nil, err
+			}
+			v[key] = normalized
+		}
+	case []any:
+		for i, child := range v {
+			normalized, err := preserveJSONIntegers(child)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = normalized
+		}
+	}
+	return value, nil
 }
 
 type jsonResolver struct {
