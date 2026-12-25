@@ -769,3 +769,66 @@ func TestValidatingResolverErrors(t *testing.T) {
 	_, err := mustNew(t, &cli, kong.Resolvers(resolver)).Parse(nil)
 	assert.EqualError(t, err, "invalid")
 }
+
+func TestJSONIntegerPrecision(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		signed      int64
+		unsigned    uint64
+	}{
+		{"signed and unsigned", `{"signed":9007199254740993,"unsigned":9007199254740995}`, 9007199254740993, 9007199254740995},
+		{"max widths", `{"signed":9223372036854775807,"unsigned":18446744073709551615}`, 9223372036854775807, 18446744073709551615},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cli struct {
+				Signed   int64
+				Unsigned uint64
+			}
+			r, err := kong.JSON(strings.NewReader(tc.input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			parser := mustNew(t, &cli, kong.Resolvers(r))
+			if _, err := parser.Parse(nil); err != nil {
+				t.Fatal(err)
+			}
+			if cli.Signed != tc.signed || cli.Unsigned != tc.unsigned {
+				t.Fatalf("got %d and %d; want %d and %d", cli.Signed, cli.Unsigned, tc.signed, tc.unsigned)
+			}
+		})
+	}
+}
+
+func TestJSONIntegerPrecisionInCollections(t *testing.T) {
+	var cli struct {
+		IDs   []int64 `name:"ids"`
+		Sizes map[string]uint64
+		Scale float64
+		Count int
+	}
+	r, err := kong.JSON(strings.NewReader(`{
+		"ids":[-9007199254740993,12],
+		"sizes":{"large":18446744073709551615,"small":12},
+		"scale":9007199254740993,
+		"count":2.5e1
+	}`))
+	assert.NoError(t, err)
+	parser := mustNew(t, &cli, kong.Resolvers(r))
+	_, err = parser.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, []int64{-9007199254740993, 12}, cli.IDs)
+	assert.Equal(t, map[string]uint64{"large": 18446744073709551615, "small": 12}, cli.Sizes)
+	assert.Equal(t, float64(9007199254740992), cli.Scale)
+	assert.Equal(t, 25, cli.Count)
+}
+
+func TestJSONIntegerPrecisionRejectsUnderflow(t *testing.T) {
+	var cli struct {
+		Value int64
+	}
+	r, err := kong.JSON(strings.NewReader(`{"value":-9223372036854775809}`))
+	assert.NoError(t, err)
+	parser := mustNew(t, &cli, kong.Resolvers(r))
+	_, err = parser.Parse(nil)
+	assert.Error(t, err)
+}
