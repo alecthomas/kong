@@ -1058,6 +1058,39 @@ func TestInterpolationIntoModel(t *testing.T) {
 	assert.Equal(t, "God SAVE_THE_QUEEN", flag3.Help)
 }
 
+func TestEmptyDefaultInterpolation(t *testing.T) {
+	t.Run("Help", func(t *testing.T) {
+		var cli struct {
+			Prefix string `default:"" help:"Prefix [${default}]"`
+		}
+		k := mustNew(t, &cli)
+		assert.Equal(t, "Prefix []", k.Model.Flags[1].Help)
+	})
+	t.Run("EmptyFallback", func(t *testing.T) {
+		var cli struct {
+			Prefix string `default:"${prefix=}" help:"Prefix [${default}]"`
+		}
+		k := mustNew(t, &cli)
+		assert.Equal(t, "Prefix []", k.Model.Flags[1].Help)
+	})
+	t.Run("Placeholder", func(t *testing.T) {
+		var cli struct {
+			Prefix string `default:"" placeholder:"[${default}]"`
+		}
+		k := mustNew(t, &cli)
+		assert.Equal(t, "[]", k.Model.Flags[1].PlaceHolder)
+	})
+	t.Run("DefaultOverridesFallback", func(t *testing.T) {
+		var cli struct {
+			Prefix string `default:"" help:"Prefix [${default=unknown}]"`
+			Suffix string `help:"Suffix [${default=unknown}]"`
+		}
+		k := mustNew(t, &cli)
+		assert.Equal(t, "Prefix []", k.Model.Flags[1].Help)
+		assert.Equal(t, "Suffix [unknown]", k.Model.Flags[2].Help)
+	})
+}
+
 func TestEmptyInterpolationFallback(t *testing.T) {
 	type CLI struct {
 		ServerURL string `default:"${server_url=}"`
