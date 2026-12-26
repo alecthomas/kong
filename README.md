@@ -538,6 +538,9 @@ function `NamedMapper(name, mapper)`.
 | `counter`      | Increment a numeric field. Useful for `-vvv`. Can accept `-s`, `--long` or `--long=N`.                                 |
 | `filecontent`  | Read the file at path into the field. ~ expansion is applied. `-` is accepted for stdin, and will be passed unaltered. |
 
+In paths with tilde expansion, `~` refers to the current user's home directory
+and `~/config` refers to a file there. Use `./~` for a literal file named `~`.
+
 Slices and maps treat type tags specially. For slices, the `type:""` tag
 specifies the element type. For maps, the tag has the format
 `tag:"[<key>]:[<value>]"` where either may be omitted.

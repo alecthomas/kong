@@ -483,17 +483,20 @@ func Configuration(loader ConfigurationLoader, paths ...string) Option {
 	})
 }
 
-// ExpandPath is a helper function to expand a relative or home-relative path to an absolute path.
-//
-// eg. ~/.someconf -> /home/alec/.someconf
+// ExpandPath expands relative paths to absolute paths, leaving absolute paths unchanged.
+// A bare ~ or a leading ~/ refers to the current user's home directory.
+// If expansion fails, ExpandPath returns the original path.
 func ExpandPath(path string) string {
 	if filepath.IsAbs(path) {
 		return path
 	}
-	if strings.HasPrefix(path, "~/") {
+	if path == "~" || strings.HasPrefix(path, "~/") {
 		user, err := user.Current()
 		if err != nil {
 			return path
+		}
+		if path == "~" {
+			return user.HomeDir
 		}
 		return filepath.Join(user.HomeDir, path[2:])
 	}
