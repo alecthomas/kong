@@ -2,12 +2,30 @@ package kong
 
 import (
 	"context"
+	"os/user"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/alecthomas/assert/v2"
 )
+
+func TestExpandPath(t *testing.T) {
+	if current, err := user.Current(); err == nil {
+		assert.Equal(t, current.HomeDir, ExpandPath("~"))
+		assert.Equal(t, filepath.Join(current.HomeDir, "config"), ExpandPath("~/config"))
+	} else {
+		assert.Equal(t, "~", ExpandPath("~"))
+	}
+
+	literal, err := filepath.Abs("~")
+	assert.NoError(t, err)
+	assert.Equal(t, literal, ExpandPath("./~"))
+
+	absolute := t.TempDir() + filepath.FromSlash("/link/../file")
+	assert.Equal(t, absolute, ExpandPath(absolute))
+}
 
 func TestOptions(t *testing.T) {
 	var cli struct{}
