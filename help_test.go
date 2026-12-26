@@ -284,7 +284,7 @@ func TestHelpTree(t *testing.T) {
 	var cli struct {
 		One struct {
 			Thing struct {
-				Arg string `arg help:"argument"`
+				Arg string `arg help:"argument" env:"INPUT"`
 			} `cmd help:"subcommand thing"`
 			Other struct {
 				Other string `arg help:"other arg"`
@@ -330,7 +330,7 @@ Flags:
 Commands:
   one (un,uno)         subcommand one
   - thing              subcommand thing
-    - <arg>            argument
+    - <arg>            argument ($INPUT)
   - <other>            subcommand other
 
   two                  Another subcommand.
@@ -362,7 +362,7 @@ Flags:
 
 Commands:
   thing      subcommand thing
-  - <arg>    argument
+  - <arg>    argument ($INPUT)
 
   <other>    subcommand other
 `
@@ -371,6 +371,20 @@ Commands:
 		}
 		assert.Equal(t, expected, w.String())
 	})
+}
+
+func TestCommandTreeValueFormatter(t *testing.T) {
+	var cli struct {
+		File string `arg help:"Input file."`
+	}
+	node := mustNew(t, &cli).Model.Node
+	options := kong.HelpOptions{}
+	assert.Equal(t, "Input file.", options.CommandTree(node, "")[1][1])
+
+	options.ValueFormatter = func(value *kong.Value) string {
+		return strings.ToUpper(value.Help)
+	}
+	assert.Equal(t, "INPUT FILE.", options.CommandTree(node, "")[1][1])
 }
 
 func TestHelpCompactNoExpand(t *testing.T) {
