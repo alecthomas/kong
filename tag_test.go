@@ -71,12 +71,14 @@ func TestEscapingInQuotedTags(t *testing.T) {
 	var cli struct {
 		Regex1 string `kong:"default='\\d+\n'"`
 		Regex2 string `default:"\\d+\n"`
+		Path   string `default:"C:\\tmp\\"`
 	}
 	p := mustNew(t, &cli)
 	_, err := p.Parse(nil)
 	assert.NoError(t, err)
 	assert.Equal(t, "\\d+\n", cli.Regex1)
 	assert.Equal(t, "\\d+\n", cli.Regex2)
+	assert.Equal(t, `C:\tmp\`, cli.Path)
 }
 
 func TestBareTags(t *testing.T) {

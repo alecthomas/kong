@@ -129,7 +129,7 @@ func parseTagItems(tagString string, chr tagChars) (map[string][]string, error) 
 			continue
 		}
 		if r == '\\' {
-			if next == chr.quote {
+			if next == chr.quote || (chr.needsUnquote && next == '\\') {
 				idx++
 
 				// We need to keep the backslashes, otherwise subsequent unquoting cannot work
@@ -137,7 +137,7 @@ func parseTagItems(tagString string, chr tagChars) (map[string][]string, error) 
 					value = append(value, r)
 				}
 
-				r = chr.quote
+				r = next
 			}
 		} else if r == chr.quote {
 			if quotes {
