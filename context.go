@@ -287,7 +287,11 @@ func (c *Context) Empty() bool {
 }
 
 // Validate the current context.
-func (c *Context) Validate() error { //nolint: gocyclo
+func (c *Context) Validate() error {
+	return c.validate(false)
+}
+
+func (c *Context) validate(defaultsOnly bool) error { //nolint: gocyclo
 	// Only check defaults on the selected command path; other commands may
 	// have defaults that are invalid for the selected command.
 	for _, path := range c.Path {
@@ -363,19 +367,21 @@ func (c *Context) Validate() error { //nolint: gocyclo
 		node = c.Model.Node
 	}
 
-	// Find deepest positional argument so we can check if all required positionals have been provided.
-	positionals := 0
-	for _, path := range c.Path {
-		if path.Positional != nil {
-			positionals = path.Positional.Position + 1
-		}
-	}
-
 	if err := checkMissingChildren(node); err != nil {
 		return err
 	}
-	if err := checkMissingPositionals(positionals, node.Positional); err != nil {
-		return err
+	// ApplyDefaults uses the field values checked by checkMissingChildren.
+	// Its positionals need not form an uninterrupted command-line prefix.
+	if !defaultsOnly {
+		positionals := 0
+		for _, path := range c.Path {
+			if path.Positional != nil {
+				positionals = path.Positional.Position + 1
+			}
+		}
+		if err := checkMissingPositionals(positionals, node.Positional); err != nil {
+			return err
+		}
 	}
 	if err := checkXorDuplicatedAndAndMissing(c.Path); err != nil {
 		return err

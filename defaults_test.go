@@ -49,3 +49,35 @@ func TestApplyDefaultsWithEnvars(t *testing.T) {
 	assert.NoError(t, ApplyDefaults(&prefilled))
 	assert.Equal(t, CLI{Flag: "explicit", Arg: "explicit-arg"}, prefilled)
 }
+
+func TestApplyDefaultsPreservesRequiredArguments(t *testing.T) {
+	type CLI struct {
+		Source string `arg:""`
+		Target string `arg:""`
+		Color  string `default:"red"`
+	}
+
+	prefilled := CLI{Source: "input", Target: "output"}
+	assert.NoError(t, ApplyDefaults(&prefilled))
+	assert.Equal(t, CLI{Source: "input", Target: "output", Color: "red"}, prefilled)
+
+	missingFirst := CLI{Target: "output"}
+	err := ApplyDefaults(&missingFirst)
+	assert.Error(t, err)
+	assert.Equal(t, `expected "<source>"`, err.Error())
+}
+
+func TestApplyDefaultsIgnoresResolverForPrefilledFlag(t *testing.T) {
+	type CLI struct {
+		Count int    `env:"KONG_TEST_PREFILLED_COUNT" default:"10"`
+		Name  string `default:"example"`
+	}
+
+	t.Setenv("KONG_TEST_PREFILLED_COUNT", "invalid")
+	prefilled := CLI{Count: 2}
+	assert.NoError(t, ApplyDefaults(&prefilled))
+	assert.Equal(t, CLI{Count: 2, Name: "example"}, prefilled)
+
+	var unset CLI
+	assert.Error(t, ApplyDefaults(&unset))
+}
