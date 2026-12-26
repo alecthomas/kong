@@ -27,6 +27,32 @@ func TestModelApplicationCommands(t *testing.T) {
 	assert.Equal(t, []string{"one two", "one three <four>"}, actual)
 }
 
+func TestLeavesHiddenBranches(t *testing.T) {
+	var cli struct {
+		List  struct{} `cmd:""`
+		Admin struct {
+			Create struct{} `cmd:""`
+			Delete struct{} `cmd:"" hidden:""`
+		} `cmd:"" hidden:""`
+		Show struct{} `cmd:""`
+	}
+	app := mustNew(t, &cli).Model
+	visible := app.Leaves(true)
+	names := make([]string, 0, len(visible))
+	for _, node := range visible {
+		names = append(names, node.Name)
+	}
+	assert.Equal(t, []string{"list", "show"}, names)
+	assert.Equal(t, 4, len(app.Leaves(false)))
+
+	// Only descendants are filtered. A hidden command can still list its own leaves.
+	admin := app.Children[1]
+	leaves := admin.Leaves(true)
+	assert.Equal(t, 1, len(leaves))
+	assert.Equal(t, "create", leaves[0].Name)
+	assert.Equal(t, 0, len(app.Children[0].Leaves(false)))
+}
+
 func TestFlagString(t *testing.T) {
 	var cli struct {
 		String                  string

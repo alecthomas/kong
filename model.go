@@ -110,23 +110,24 @@ func (n *Node) AllFlags(hide bool) (out [][]*Flag) {
 
 // Leaves returns the leaf commands/arguments under Node.
 //
-// If "hidden" is true hidden leaves will be omitted.
-func (n *Node) Leaves(hide bool) (out []*Node) {
-	_ = Visit(n, func(nd Visitable, next Next) error {
-		if nd == n {
-			return next(nil)
+// If "hide" is true hidden leaves and branches will be omitted.
+func (n *Node) Leaves(hide bool) []*Node {
+	return n.appendLeaves(nil, hide)
+}
+
+// Only child nodes can contain leaves. Skip visiting flags and positional values.
+func (n *Node) appendLeaves(out []*Node, hide bool) []*Node {
+	for _, child := range n.Children {
+		if hide && child.Hidden {
+			continue
 		}
-		if node, ok := nd.(*Node); ok {
-			if hide && node.Hidden {
-				return nil
-			}
-			if len(node.Children) == 0 && node.Type != ApplicationNode {
-				out = append(out, node)
-			}
+		if !child.Leaf() {
+			out = child.appendLeaves(out, hide)
+		} else if child.Type != ApplicationNode {
+			out = append(out, child)
 		}
-		return next(nil)
-	})
-	return
+	}
+	return out
 }
 
 // Values returns the values directly attached to this node: its argument
