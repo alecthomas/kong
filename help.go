@@ -545,7 +545,11 @@ func (h *HelpOptions) CommandTree(node *Node, prefix string) (rows [][2]string) 
 		prefix = h.Indenter(prefix)
 	}
 	for _, arg := range node.Positional {
-		rows = append(rows, [2]string{prefix + arg.Summary(), arg.Help})
+		help := arg.Help
+		if h.ValueFormatter != nil {
+			help = h.ValueFormatter(arg)
+		}
+		rows = append(rows, [2]string{prefix + arg.Summary(), help})
 	}
 	for _, subCmd := range node.Children {
 		if subCmd.Hidden {
