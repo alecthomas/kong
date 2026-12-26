@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -768,4 +769,45 @@ func TestValidatingResolverErrors(t *testing.T) {
 	var cli struct{}
 	_, err := mustNew(t, &cli, kong.Resolvers(resolver)).Parse(nil)
 	assert.EqualError(t, err, "invalid")
+}
+
+func TestResolvedValueDecodeErrorIsUsageError(t *testing.T) {
+	var cli struct {
+		N int `env:"KONG_TEST_EXIT_N"`
+	}
+	t.Setenv("KONG_TEST_EXIT_N", "abc")
+	parser, err := kong.New(&cli)
+	assert.NoError(t, err)
+	_, err = parser.Parse(nil)
+	assert.Error(t, err)
+	var coder kong.ExitCoder
+	assert.True(t, errors.As(err, &coder))
+	assert.Equal(t, 80, coder.ExitCode())
+
+	var cfg struct {
+		N int
+	}
+	path := filepath.Join(t.TempDir(), "x.json")
+	assert.NoError(t, os.WriteFile(path, []byte(`{"n": "abc"}`), 0o600))
+	parser, err = kong.New(&cfg, kong.Configuration(kong.JSON, path))
+	assert.NoError(t, err)
+	_, err = parser.Parse(nil)
+	assert.Error(t, err)
+	assert.True(t, errors.As(err, &coder))
+	assert.Equal(t, 80, coder.ExitCode())
+}
+
+func TestResolverErrorIsNotUsageError(t *testing.T) {
+	var cli struct {
+		N int
+	}
+	parser, err := kong.New(&cli, kong.Resolvers(kong.ResolverFunc(func(*kong.Context, *kong.Path, *kong.Flag) (any, error) {
+		return nil, errors.New("unavailable")
+	})))
+	assert.NoError(t, err)
+	_, err = parser.Parse(nil)
+	assert.Error(t, err)
+	var coder kong.ExitCoder
+	assert.True(t, errors.As(err, &coder))
+	assert.Equal(t, 1, coder.ExitCode())
 }

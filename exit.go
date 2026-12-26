@@ -30,3 +30,9 @@ func exitCodeFromError(err error) int {
 
 	return exitNotOk
 }
+
+// resolvedValueError marks an error decoding a value provided by a resolver,
+// as opposed to an error returned by the resolver itself.
+type resolvedValueError struct{ error }
+
+func (e *resolvedValueError) Unwrap() error { return e.error }

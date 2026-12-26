@@ -780,10 +780,13 @@ func (r resolverResult) applied() bool {
 
 func (r resolverResult) decode(value *Value, target reflect.Value) error {
 	err := value.parseResolved(r.raw, target)
-	if err != nil && r.detailed {
-		return fmt.Errorf("%w (from %s)", err, r.origin)
+	if err == nil {
+		return nil
 	}
-	return err
+	if r.detailed {
+		err = fmt.Errorf("%w (from %s)", err, r.origin)
+	}
+	return &resolvedValueError{err}
 }
 
 func (c *Context) lookupResolver(resolver Resolver, index int, path *Path, value *Value) resolverResult {

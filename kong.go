@@ -339,6 +339,10 @@ func (k *Kong) Parse(args []string) (ctx *Context, err error) {
 		return nil, &ParseError{error: err, Context: ctx}
 	}
 	if err = ctx.Resolve(); err != nil {
+		var decodeErr *resolvedValueError
+		if errors.As(err, &decodeErr) {
+			return nil, &ParseError{error: err, Context: ctx, exitCode: exitUsageError}
+		}
 		return nil, &ParseError{error: err, Context: ctx}
 	}
 	if err = k.applyHook(ctx, "BeforeApply"); err != nil {
