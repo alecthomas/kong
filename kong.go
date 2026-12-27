@@ -57,6 +57,7 @@ type Kong struct {
 	ignoreFields []*regexp.Regexp
 
 	noDefaultHelp   bool
+	helpCommands    bool
 	allowHyphenated bool
 	usageOnError    usageOnError
 	help            HelpPrinter
