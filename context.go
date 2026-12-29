@@ -1092,6 +1092,11 @@ func (c *Context) parseFlag(flags []*Flag, match string) (err error) {
 			delete(c.values, peer.Value)
 			delete(c.pending, peer.Value)
 		}
+		// An explicit counter value (--verbose=N) replaces earlier increments
+		// and assignments. Only subsequent increments contribute to it.
+		if flag.IsCounter() && c.scan.Peek().Type == FlagValueToken {
+			delete(c.pending, flag.Value)
+		}
 		err := flag.Parse(c.scan, c.getValue(flag.Value))
 		if err != nil {
 			var expected *expectedError

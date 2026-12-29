@@ -301,6 +301,21 @@ func TestOriginCumulative(t *testing.T) {
 	assert.Equal(t, v7, ctx.Origin(valueFor(t, k, &cli.Verbosity)))
 }
 
+func TestOriginExplicitCounterReplacesEarlierOccurrences(t *testing.T) {
+	var cli struct {
+		Verbosity int `short:"v" type:"counter"`
+	}
+	k := mustNew(t, &cli)
+	ctx, err := k.Parse([]string{"-vv", "--verbosity=3", "-v", "--verbosity=5", "-vv"})
+	assert.NoError(t, err)
+	assert.Equal(t, 7, cli.Verbosity)
+
+	value := valueFor(t, k, &cli.Verbosity)
+	increment := commandLine("-v at argument 5")
+	assert.Equal(t, []kong.Origin{commandLine("--verbosity at argument 4"), increment, increment}, ctx.Origins(value))
+	assert.Equal(t, increment, ctx.Origin(value))
+}
+
 func TestOriginLastWinsDropsLoserOccurrences(t *testing.T) {
 	var cli struct {
 		JSON bool `lastwins:"format"`
