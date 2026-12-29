@@ -55,6 +55,19 @@ func Exit(exit func(int)) Option {
 	})
 }
 
+// RejectDuplicateFlags returns an error when a flag that does not accumulate
+// values is provided more than once on the command line, instead of silently
+// keeping the last value. Slice, map, counter and boolean flags may still be
+// provided multiple times, as may a flag whose earlier occurrence was
+// overridden by another member of its "lastwins" group. Values from defaults,
+// environment variables and other resolvers do not count as occurrences.
+func RejectDuplicateFlags() Option {
+	return OptionFunc(func(k *Kong) error {
+		k.rejectDuplicateFlags = true
+		return nil
+	})
+}
+
 // WithHyphenPrefixedParameters enables or disables hyphen-prefixed parameters.
 //
 // These are disabled by default.
