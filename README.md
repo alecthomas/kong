@@ -789,6 +789,14 @@ There are several ways to inject values into `Run()` methods:
 3. Use `BindToProvider()` to bind values to a function that provides the value.
 4. Implement `Provide<Type>() error` methods on the command structure.
 
+### `RejectDuplicateFlags()` - error when a flag is provided twice
+
+By default, providing a flag multiple times silently keeps the last value.
+With `kong.RejectDuplicateFlags()`, providing a flag that does not accumulate
+values more than once is an error, e.g. `--out=a --out=b` fails with
+`flag --out provided multiple times`. Slice, map, counter and boolean flags
+may still be repeated.
+
 ### Other options
 
 The full set of options can be found [here](https://godoc.org/github.com/alecthomas/kong#Option).

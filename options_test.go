@@ -222,3 +222,79 @@ func TestBindSingletonProviderValueTypedError(t *testing.T) {
 	_, err = ctx.Call(func(string) {})
 	assert.EqualError(t, err, "ERROR: failed")
 }
+
+func TestRejectDuplicateFlags(t *testing.T) {
+	type cli struct {
+		Out     string            `short:"o"`
+		Count   int               `type:"counter" short:"v"`
+		Verbose bool              `negatable:""`
+		Files   []string          `short:"f"`
+		Labels  map[string]string `short:"l"`
+		Cmd     struct {
+			Dir string
+		} `cmd:""`
+	}
+
+	t.Run("scalar flag provided twice", func(t *testing.T) {
+		var c cli
+		p, err := New(&c, RejectDuplicateFlags())
+		assert.NoError(t, err)
+		_, err = p.Parse([]string{"--out=a", "-o", "b"})
+		assert.EqualError(t, err, "flag --out provided multiple times")
+	})
+
+	t.Run("scalar flag in subcommand provided twice", func(t *testing.T) {
+		var c cli
+		p, err := New(&c, RejectDuplicateFlags())
+		assert.NoError(t, err)
+		_, err = p.Parse([]string{"cmd", "--dir=a", "--dir=b"})
+		assert.EqualError(t, err, "flag --dir provided multiple times")
+	})
+
+	t.Run("environment value does not count as an occurrence", func(t *testing.T) {
+		t.Setenv("KONG_TEST_OUT", "from-env")
+		var c struct {
+			Out string `env:"KONG_TEST_OUT"`
+		}
+		p, err := New(&c, RejectDuplicateFlags())
+		assert.NoError(t, err)
+		_, err = p.Parse([]string{"--out=from-cli"})
+		assert.NoError(t, err)
+		assert.Equal(t, "from-cli", c.Out)
+	})
+
+	t.Run("repeatable flags may be provided multiple times", func(t *testing.T) {
+		var c cli
+		p, err := New(&c, RejectDuplicateFlags())
+		assert.NoError(t, err)
+		_, err = p.Parse([]string{"-vv", "--count", "-f", "a", "--files=b", "-l", "k=v", "--labels=x=y", "--verbose", "--no-verbose", "cmd"})
+		assert.NoError(t, err)
+		assert.Equal(t, 3, c.Count)
+		assert.Equal(t, []string{"a", "b"}, c.Files)
+		assert.Equal(t, map[string]string{"k": "v", "x": "y"}, c.Labels)
+		assert.Equal(t, false, c.Verbose)
+	})
+
+	t.Run("last wins peer overrides earlier occurrence", func(t *testing.T) {
+		var c struct {
+			JSON bool   `lastwins:"format"`
+			YAML bool   `lastwins:"format"`
+			Out  string `lastwins:"dest"`
+			Dir  string `lastwins:"dest"`
+		}
+		p, err := New(&c, RejectDuplicateFlags())
+		assert.NoError(t, err)
+		_, err = p.Parse([]string{"--out=a", "--dir=b", "--out=c"})
+		assert.NoError(t, err)
+		assert.Equal(t, "c", c.Out)
+	})
+
+	t.Run("without the option the last value wins", func(t *testing.T) {
+		var c cli
+		p, err := New(&c)
+		assert.NoError(t, err)
+		_, err = p.Parse([]string{"--out=a", "--out=b", "cmd"})
+		assert.NoError(t, err)
+		assert.Equal(t, "b", c.Out)
+	})
+}

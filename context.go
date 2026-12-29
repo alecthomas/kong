@@ -1041,6 +1041,33 @@ func (c *Context) Apply() (string, error) {
 	return strings.Join(path, " "), nil
 }
 
+// isDuplicateFlag reports whether flag has already been provided on the
+// command line and this occurrence would silently replace its value. Flags
+// that accumulate (slices, maps and counters) and boolean flags, including
+// negatable ones, may be repeated. An occurrence overridden by a later
+// member of the same "lastwins" group does not count.
+func (c *Context) isDuplicateFlag(flag *Flag) bool {
+	if accumulates(flag.Value) || flag.IsBool() {
+		return false
+	}
+	peers := c.lastWinsPeers[flag]
+	for i := len(c.Path) - 1; i >= 0; i-- {
+		occurrence := c.Path[i].Flag
+		if occurrence == nil {
+			continue
+		}
+		if occurrence == flag {
+			return true
+		}
+		for _, peer := range peers {
+			if occurrence == peer {
+				return false
+			}
+		}
+	}
+	return false
+}
+
 func (c *Context) parseFlag(flags []*Flag, match string) (err error) {
 	candidates := []string{}
 
@@ -1067,6 +1094,9 @@ func (c *Context) parseFlag(flags []*Flag, match string) (err error) {
 			continue
 		}
 		// Found a matching flag.
+		if c.Kong.rejectDuplicateFlags && c.isDuplicateFlag(flag) {
+			return fmt.Errorf("flag --%s provided multiple times", flag.Name)
+		}
 		_, arg := c.scan.popArg()
 		flag.Negated = match == neg && flag.Tag.Negatable != ""
 		if flag.Negated {

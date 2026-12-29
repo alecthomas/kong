@@ -68,6 +68,8 @@ type Kong struct {
 	vars            Vars
 	flagNamer       func(string) string
 
+	rejectDuplicateFlags bool
+
 	// Set temporarily by Options. These are applied after build().
 	postBuildOptions []Option
 	embedded         []embedded
