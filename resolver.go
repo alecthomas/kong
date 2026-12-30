@@ -108,8 +108,7 @@ func newJSONResolver(values map[string]any, data []byte) *jsonResolver {
 }
 
 // indexJSONKeys records the offset of every object key reachable through
-// objects alone. A nil path marks a value inside an array, whose keys are not
-// recorded because resolution never descends into arrays.
+// objects alone.
 func indexJSONKeys(dec *json.Decoder, data []byte, path []string, keys map[string]int) error {
 	token, err := dec.Token()
 	if err != nil {
@@ -124,12 +123,9 @@ func indexJSONKeys(dec *json.Decoder, data []byte, path []string, keys map[strin
 				return err
 			}
 			key, _ := token.(string)
-			var child []string
-			if path != nil {
-				child = make([]string, 0, len(path)+1)
-				child = append(append(child, path...), key)
-				keys[strings.Join(child, jsonKeySep)] = start
-			}
+			child := make([]string, 0, len(path)+1)
+			child = append(append(child, path...), key)
+			keys[strings.Join(child, jsonKeySep)] = start
 			if err := indexJSONKeys(dec, data, child, keys); err != nil {
 				return err
 			}
@@ -137,8 +133,11 @@ func indexJSONKeys(dec *json.Decoder, data []byte, path []string, keys map[strin
 		_, err = dec.Token()
 		return err
 	case json.Delim('['):
+		// Lookup never descends into arrays. Consume each element without
+		// tokenizing its contents, reusing the buffer across elements.
+		var element json.RawMessage
 		for dec.More() {
-			if err := indexJSONKeys(dec, data, nil, keys); err != nil {
+			if err := dec.Decode(&element); err != nil {
 				return err
 			}
 		}

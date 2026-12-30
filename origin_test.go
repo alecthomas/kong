@@ -423,3 +423,37 @@ func TestOriginString(t *testing.T) {
 		assert.Equal(t, test.want, test.origin.String())
 	}
 }
+
+func TestJSONOriginsAroundArrays(t *testing.T) {
+	var cli struct {
+		Port   int
+		Server struct {
+			Host string
+		} `embed:"" prefix:"server."`
+	}
+	r, err := kong.JSON(strings.NewReader(`{
+  "port": 42,
+  "items": [{"port": 1}, [{"server": {"host": "]"}}], null],
+  "server": {"empty": [], "host": "example"}
+}`))
+	assert.NoError(t, err)
+	k := mustNew(t, &cli, kong.Resolvers(r))
+	ctx, err := k.Parse(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, 42, cli.Port)
+	assert.Equal(t, "example", cli.Server.Host)
+	assert.Equal(t, "2:3 at key port", ctx.Origin(valueFor(t, k, &cli.Port)).Location)
+	assert.Equal(t, "4:27 at key server.host", ctx.Origin(valueFor(t, k, &cli.Server.Host)).Location)
+}
+
+func BenchmarkJSONResolverArray(b *testing.B) {
+	const item = `{"name":"worker","ports":[8080,8081],"options":{"enabled":true}}`
+	input := `{"workers":[` + strings.Repeat(item+",", 999) + item + `],"port":42}`
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := kong.JSON(strings.NewReader(input)); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
