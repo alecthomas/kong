@@ -339,6 +339,13 @@ func durationDecoder() MapperFunc {
 		switch v := t.Value.(type) {
 		case time.Duration:
 			d = v
+		case json.Number:
+			// Preserve the duration mapper's numeric conversion semantics.
+			n, err := v.Float64()
+			if err != nil {
+				return err
+			}
+			d = time.Duration(n)
 		case string:
 			d, err = time.ParseDuration(v)
 			if err != nil {
@@ -384,6 +391,9 @@ func intDecoder(bits int) MapperFunc { //nolint: dupl
 		case string:
 			sv = v
 
+		case json.Number:
+			sv = v.String()
+
 		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 			sv = fmt.Sprintf("%v", v)
 
@@ -412,6 +422,9 @@ func uintDecoder(bits int) MapperFunc { //nolint: dupl
 		switch v := t.Value.(type) {
 		case string:
 			sv = v
+
+		case json.Number:
+			sv = v.String()
 
 		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 			sv = fmt.Sprintf("%v", v)
@@ -450,6 +463,13 @@ func floatDecoder(bits int) MapperFunc {
 
 		case float64:
 			target.SetFloat(v)
+
+		case json.Number:
+			n, err := v.Float64()
+			if err != nil {
+				return err
+			}
+			target.SetFloat(n)
 
 		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 			target.SetFloat(reflect.ValueOf(v).Convert(reflect.TypeOf(float64(0))).Float())
