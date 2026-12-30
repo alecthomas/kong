@@ -536,16 +536,32 @@ func TestFileContentMapper(t *testing.T) {
 	assert.Contains(t, err.Error(), "is a directory")
 }
 
-func TestFileContentMapperRejectsNonByteSlice(t *testing.T) {
-	// A non-[]byte target must return the mapper's validation error, not panic.
-	t.Run("string", func(t *testing.T) {
+func TestFileContentMapperString(t *testing.T) {
+	type text string
+	var cli struct {
+		File  string `type:"filecontent"`
+		Named text   `type:"filecontent"`
+	}
+	// Read the contents verbatim, including trailing whitespace and non-UTF-8 bytes.
+	const contents = "line one\nline two\x00\xff\n"
+	path := filepath.Join(t.TempDir(), "contents")
+	assert.NoError(t, os.WriteFile(path, []byte(contents), 0600))
+	p := mustNew(t, &cli)
+	_, err := p.Parse([]string{"--file", path, "--named", path})
+	assert.NoError(t, err)
+	assert.Equal(t, contents, cli.File)
+	assert.Equal(t, text(contents), cli.Named)
+}
+
+func TestFileContentMapperRejectsUnsupportedType(t *testing.T) {
+	t.Run("int", func(t *testing.T) {
 		var cli struct {
-			File string `type:"filecontent"`
+			File int `type:"filecontent"`
 		}
 		p := mustNew(t, &cli)
 		_, err := p.Parse([]string{"--file", "testdata/file.txt"})
 		assert.Error(t, err)
-		assert.Contains(t, err.Error(), `"filecontent" must be applied to []byte not string`)
+		assert.Contains(t, err.Error(), `"filecontent" must be applied to []byte or string not int`)
 	})
 	t.Run("string slice", func(t *testing.T) {
 		var cli struct {
@@ -554,7 +570,7 @@ func TestFileContentMapperRejectsNonByteSlice(t *testing.T) {
 		p := mustNew(t, &cli)
 		_, err := p.Parse([]string{"--file", "testdata/file.txt"})
 		assert.Error(t, err)
-		assert.Contains(t, err.Error(), `"filecontent" must be applied to []byte not []string`)
+		assert.Contains(t, err.Error(), `"filecontent" must be applied to []byte or string not []string`)
 	})
 }
 
