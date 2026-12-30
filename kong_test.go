@@ -799,6 +799,34 @@ func TestUnicodeShortFlags(t *testing.T) {
 	}
 }
 
+func TestShortFlagEqualsValue(t *testing.T) {
+	type CLI struct {
+		Count   int    `short:"n"`
+		Name    string `short:"s"`
+		Verbose bool   `short:"v"`
+	}
+	tests := []struct {
+		name string
+		args []string
+		want CLI
+	}{
+		{"Int", []string{"-n=5"}, CLI{Count: 5}},
+		{"String", []string{"-s=hello"}, CLI{Name: "hello"}},
+		{"StringValueStartsWithEquals", []string{"-s==hello"}, CLI{Name: "=hello"}},
+		{"Bool", []string{"-v=true"}, CLI{Verbose: true}},
+		{"BoolFalse", []string{"-v=false"}, CLI{Verbose: false}},
+		{"ClusterThenEquals", []string{"-vn=5"}, CLI{Count: 5, Verbose: true}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var cli CLI
+			_, err := mustNew(t, &cli).Parse(test.args)
+			assert.NoError(t, err)
+			assert.Equal(t, test.want, cli)
+		})
+	}
+}
+
 func TestAlias(t *testing.T) {
 	var cli struct {
 		String string `aliases:"str"`
