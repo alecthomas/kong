@@ -518,7 +518,13 @@ func splitShortFlag(v string) []Token {
 	_, size := utf8.DecodeRuneInString(v)
 	tokens := []Token{{Value: v[:size], Type: ShortFlagToken}}
 	if tail := v[size:]; tail != "" {
-		tokens = append(tokens, Token{Value: tail, Type: ShortFlagTailToken})
+		if value, ok := strings.CutPrefix(tail, "="); ok {
+			// "-s=value" is the short form of "--string=value": the part
+			// after "=" is the flag value, not more short flags.
+			tokens = append(tokens, Token{Value: value, Type: FlagValueToken})
+		} else {
+			tokens = append(tokens, Token{Value: tail, Type: ShortFlagTailToken})
+		}
 	}
 	return tokens
 }
