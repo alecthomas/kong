@@ -1,10 +1,11 @@
-package kong
+package kong_test
 
 import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/alecthomas/assert/v2"
+	"github.com/alecthomas/kong"
 )
 
 // A literal that fits a float64 exactly can still lose its last digits when the
@@ -22,7 +23,7 @@ func TestJSONIntegerPrecisionInCollectionsOfExactFloats(t *testing.T) {
 		"budget":1152921504606846976
 	}`))
 	assert.NoError(t, err)
-	parser := mustNew(t, &cli, kong.Resolvers(r))
+	parser := kong.Must(&cli, kong.Resolvers(r))
 	_, err = parser.Parse(nil)
 	assert.NoError(t, err)
 	assert.Equal(t, []int64{1152921504606846976, -9223372036854775808}, cli.IDs)
