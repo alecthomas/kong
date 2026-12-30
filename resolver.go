@@ -90,7 +90,7 @@ func preserveJSONIntegers(value any) (any, error) {
 			return nil, err
 		}
 		if (n >= 1<<53 || n <= -(1<<53)) && !strings.ContainsAny(v.String(), ".eE") &&
-			strconv.FormatFloat(n, 'f', 0, 64) != v.String() {
+			(strconv.FormatFloat(n, 'f', 0, 64) != v.String() || strconv.FormatFloat(n, 'f', -1, 64) != v.String()) {
 			return v, nil
 		}
 		return n, nil
