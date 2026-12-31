@@ -609,7 +609,7 @@ positional arguments.
 
 ## Plugins
 
-Kong CLI's can be extended by embedding the `kong.Plugin` type and populating it with pointers to Kong annotated structs. For example:
+Kong CLI's can be extended by embedding the `kong.Plugins` type and populating it with pointers to Kong annotated structs. For example:
 
 ```go
 var pluginOne struct {
