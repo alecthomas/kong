@@ -325,7 +325,9 @@ func hydrateTag(t *Tag, typ reflect.Type) error { //nolint: gocyclo
 		if len(parts) != 2 {
 			return fmt.Errorf("set should be in the form key=value but got %q", set)
 		}
-		t.Vars[parts[0]] = parts[1]
+		if _, exists := t.Vars[parts[0]]; !exists {
+			t.Vars[parts[0]] = parts[1]
+		}
 	}
 	t.PlaceHolder = t.Get("placeholder")
 	t.Enum = t.Get("enum")

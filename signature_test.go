@@ -161,3 +161,22 @@ func TestSignatureWhitespaceIgnored(t *testing.T) {
 	_, err := p.Parse([]string{"cmd"})
 	assert.NoError(t, err)
 }
+
+type signatureSetCmd struct {
+	Key string `help:"From ${where} in ${region}."`
+}
+
+func (signatureSetCmd) Signature() string {
+	return `cmd:"" set:"where=signature" set:"region=default"`
+}
+
+func TestSignatureFieldTagOverridesSet(t *testing.T) {
+	var cli struct {
+		Cmd signatureSetCmd `set:"where=field"`
+	}
+	buf := &strings.Builder{}
+	p := mustNew(t, &cli, kong.Writers(buf, buf), kong.Exit(func(int) {}))
+	_, err := p.Parse([]string{"cmd", "--help"})
+	assert.NoError(t, err)
+	assert.Contains(t, buf.String(), "From field in default.")
+}

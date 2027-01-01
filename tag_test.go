@@ -272,3 +272,14 @@ func TestInvalidRuneErrors(t *testing.T) {
 	_, err := kong.New(&cli)
 	assert.EqualError(t, err, "<anonymous struct>.Flag: invalid short flag name \"invalid\": invalid rune")
 }
+
+func TestKongTagSetOverridesBareTag(t *testing.T) {
+	var cli struct {
+		Flag string `kong:"set='where=kong'" set:"where=bare" help:"A key from ${where}."`
+	}
+	buf := &strings.Builder{}
+	p := mustNew(t, &cli, kong.Writers(buf, buf), kong.Exit(func(int) {}))
+	_, err := p.Parse([]string{"--help"})
+	assert.NoError(t, err)
+	assert.Contains(t, buf.String(), "A key from kong.")
+}
