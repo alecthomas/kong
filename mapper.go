@@ -53,11 +53,18 @@ type BoolMapperValue interface {
 	IsBool() bool
 }
 
+func allocatePointer(target reflect.Value) {
+	if target.Kind() == reflect.Ptr && target.IsNil() {
+		target.Set(reflect.New(target.Type().Elem()))
+	}
+}
+
 type mapperValueAdapter struct {
 	isBool bool
 }
 
 func (m *mapperValueAdapter) Decode(ctx *DecodeContext, target reflect.Value) error {
+	allocatePointer(target)
 	if target.Type().Implements(mapperValueType) {
 		return target.Interface().(MapperValue).Decode(ctx) //nolint
 	}
@@ -71,6 +78,7 @@ func (m *mapperValueAdapter) IsBool() bool {
 type textUnmarshalerAdapter struct{}
 
 func (m *textUnmarshalerAdapter) Decode(ctx *DecodeContext, target reflect.Value) error {
+	allocatePointer(target)
 	var value string
 	err := ctx.Scan.PopValueInto("value", &value)
 	if err != nil {
@@ -85,6 +93,7 @@ func (m *textUnmarshalerAdapter) Decode(ctx *DecodeContext, target reflect.Value
 type binaryUnmarshalerAdapter struct{}
 
 func (m *binaryUnmarshalerAdapter) Decode(ctx *DecodeContext, target reflect.Value) error {
+	allocatePointer(target)
 	var value string
 	err := ctx.Scan.PopValueInto("value", &value)
 	if err != nil {
@@ -99,6 +108,7 @@ func (m *binaryUnmarshalerAdapter) Decode(ctx *DecodeContext, target reflect.Val
 type jsonUnmarshalerAdapter struct{}
 
 func (j *jsonUnmarshalerAdapter) Decode(ctx *DecodeContext, target reflect.Value) error {
+	allocatePointer(target)
 	var value string
 	err := ctx.Scan.PopValueInto("value", &value)
 	if err != nil {
