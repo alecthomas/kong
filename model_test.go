@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/alecthomas/assert/v2"
+	"github.com/alecthomas/kong"
 )
 
 func TestModelApplicationCommands(t *testing.T) {
@@ -89,4 +90,70 @@ Flags:
   -h, --help          Show context-sensitive help.
       --one=STRING
 `, w.String())
+}
+
+func TestSummaryInheritedAncestorFlags(t *testing.T) {
+	var cli struct {
+		Verbose bool `help:"Enable verbose logging."`
+		Parent  struct {
+			Child struct{} `cmd:"" help:"Leaf command."`
+		} `cmd:"" help:"Parent command."`
+	}
+
+	k := mustNew(t, &cli)
+	leaves := k.Model.Leaves(true)
+	assert.Equal(t, 1, len(leaves))
+	assert.Equal(t, "parent child [flags]", leaves[0].Summary())
+
+	w := &bytes.Buffer{}
+	k.Stdout = w
+	k.Exit = func(code int) {}
+	_, err := k.Parse([]string{"parent", "child", "--help"})
+	assert.NoError(t, err)
+	assert.Equal(t, `Usage: test parent child [flags]
+
+Leaf command.
+
+Flags:
+  -h, --help       Show context-sensitive help.
+      --verbose    Enable verbose logging.
+`, w.String())
+}
+
+func TestSummaryHiddenOptionalFlag(t *testing.T) {
+	var cli struct {
+		One    string `required:""`
+		Secret string `hidden:""`
+		Sub    struct {
+			Leaf struct{} `cmd:""`
+		} `cmd:""`
+	}
+
+	k := mustNew(t, &cli)
+	assert.Equal(t, " --one=STRING <command>", k.Model.Summary())
+
+	leaves := k.Model.Leaves(true)
+	assert.Equal(t, 1, len(leaves))
+	assert.Equal(t, "sub leaf --one=STRING", leaves[0].Summary())
+}
+
+func TestSummaryDoesNotMutateFlagsBackingArray(t *testing.T) {
+	var cli struct {
+		Root string
+		Sub  struct {
+			A string `required:""`
+			B string `required:""`
+			C string `required:""`
+		} `cmd:""`
+	}
+
+	k := mustNew(t, &cli, kong.NoDefaultHelp())
+	sub := k.Model.Children[0]
+	assert.True(t, cap(sub.Flags) > len(sub.Flags), "expected spare capacity in sub.Flags")
+
+	spareIdx := len(sub.Flags)
+	assert.True(t, sub.Flags[:cap(sub.Flags)][spareIdx] == nil)
+
+	assert.Equal(t, "sub --a=STRING --b=STRING --c=STRING [flags]", sub.Summary())
+	assert.True(t, sub.Flags[:cap(sub.Flags)][spareIdx] == nil, "Summary mutated spare capacity of sub.Flags")
 }
