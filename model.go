@@ -175,20 +175,29 @@ func (n *Node) Summary() string {
 	} else if len(n.Children) > 0 {
 		summary += " <command>"
 	}
-	allFlags := n.Flags
-	if n.Parent != nil {
-		allFlags = append(allFlags, n.Parent.Flags...)
-	}
-	for _, flag := range allFlags {
-		if _, ok := flag.Target.Interface().(helpFlag); ok {
-			continue
-		}
-		if !flag.Required {
-			summary += " [flags]"
-			break
-		}
+	if n.hasVisibleOptionalFlags() {
+		summary += " [flags]"
 	}
 	return summary
+}
+
+func (n *Node) hasVisibleOptionalFlags() bool {
+	for curr := n; curr != nil; curr = curr.Parent {
+		for _, flag := range curr.Flags {
+			if flag.Hidden {
+				continue
+			}
+			if flag.Target.IsValid() {
+				if _, ok := flag.Target.Interface().(helpFlag); ok {
+					continue
+				}
+			}
+			if !flag.Required {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // FlagSummary for the node.
